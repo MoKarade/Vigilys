@@ -279,7 +279,7 @@ export function buildAlertForensics(alert: SecurityAlert): BreachForensicDossier
     quickAction: {
       label: 'Sécuriser avec 2FA',
       section: 'tools',
-      tool: 'twofactor',
+      tool: 'vault',
     },
   };
 }
