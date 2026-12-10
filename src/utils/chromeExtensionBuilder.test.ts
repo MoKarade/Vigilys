@@ -21,12 +21,18 @@ test('buildChromeAdblockExtensionBundle builds valid PKZIP MV3 extension respect
       cookies: true,
     },
     ['tracker.bad-example.com'],
-    ['doubleclick.net', 'mybank.fr']
+    ['doubleclick.net', 'mybank.fr'],
+    { breachedDomains: ['leaked-service.example'], appUrl: 'https://securite.hubperso.com' }
   );
 
   assert.ok(bundle.totalRulesCount > 45);
   assert.equal(bundle.categoriesActiveCount, 6);
   assert.equal(bundle.files.length, 7);
+
+  const bgFile = bundle.files.find((f) => f.path.endsWith('background.js'));
+  assert.ok(bgFile);
+  assert.ok(bgFile.content.includes('leaked-service.example'));
+  assert.ok(bgFile.content.includes('https://securite.hubperso.com'));
 
   // Verify PKZIP magic header (PK\x03\x04) and End of Central Directory (PK\x05\x06)
   assert.equal(bundle.zipBytes[0], 0x50);

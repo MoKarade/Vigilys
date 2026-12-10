@@ -23,6 +23,8 @@ export interface ServerCapabilities {
   firebaseAuthConfigured: boolean;
   aiOwnerRestricted: boolean;
   aiAccessGranted: boolean;
+  sentinelConfigured: boolean;
+  webPushConfigured: boolean;
 }
 
 export interface ToastUiContextValue {
@@ -65,6 +67,8 @@ export function ToastUiProvider({ children }: { children: React.ReactNode }) {
     firebaseAuthConfigured: false,
     aiOwnerRestricted: false,
     aiAccessGranted: false,
+    sentinelConfigured: false,
+    webPushConfigured: false,
   });
 
   useEffect(() => {
@@ -83,6 +87,8 @@ export function ToastUiProvider({ children }: { children: React.ReactNode }) {
       firebaseAuthConfigured?: boolean;
       aiOwnerRestricted?: boolean;
       aiAccessGranted?: boolean;
+      sentinelConfigured?: boolean;
+      webPushConfigured?: boolean;
     }>('/api/health', {
       method: 'GET',
       requireSession: false,
@@ -93,6 +99,8 @@ export function ToastUiProvider({ children }: { children: React.ReactNode }) {
       firebaseAuthConfigured: Boolean(res.data.firebaseAuthConfigured),
       aiOwnerRestricted: Boolean(res.data.aiOwnerRestricted),
       aiAccessGranted: Boolean(res.data.aiAccessGranted),
+      sentinelConfigured: Boolean(res.data.sentinelConfigured),
+      webPushConfigured: Boolean(res.data.webPushConfigured),
     });
   }, []);
 

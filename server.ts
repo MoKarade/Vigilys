@@ -5,11 +5,16 @@ import dns from 'node:dns/promises';
 import fs from 'node:fs';
 import https from 'node:https';
 import type net from 'node:net';
+import type tls from 'node:tls';
 import express from 'express';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { GoogleGenAI } from '@google/genai';
+import { applicationDefault, getApps, initializeApp } from 'firebase-admin/app';
+import { getAuth as getAdminAuthClient } from 'firebase-admin/auth';
+import { FieldValue, getFirestore as getAdminFirestore } from 'firebase-admin/firestore';
 import { createRemoteJWKSet, jwtVerify } from 'jose';
+import webpush from 'web-push';
 import {
   extractDarkWebJsonFromOutput,
   PHISHING_VECTOR_LABELS_FR,
@@ -30,6 +35,17 @@ import {
   gradeWebsiteSecurityHeaders,
   isDisallowedPublicIp,
 } from './src/utils/marketSecurityTools.ts';
+import {
+  buildSentinelAlerts,
+  buildSentinelSummaryFr,
+  DEFAULT_HUBPERSO_DOMAINS,
+  diffSentinelSnapshots,
+  normalizeSentinelDomain,
+  type SentinelConfig,
+  type SentinelDomainCheckResult,
+  type SentinelEmailCheckResult,
+  type SentinelSnapshot,
+} from './src/utils/sentinelEngine.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -1353,11 +1369,832 @@ app.post('/api/security/site-audit', requireHardenedWebSession, async (req, res)
   }
 });
 
+// ============================================================================
+// Firebase Admin SDK (Lazy, ADC-backed on Cloud Run) & Web Push VAPID Setup
+// ============================================================================
+
+let adminInitAttempted = false;
+let adminReady = false;
+
+function ensureFirebaseAdmin(): boolean {
+  if (adminInitAttempted) return adminReady;
+  adminInitAttempted = true;
+  try {
+    if (getApps().length === 0) {
+      const projectId = getFirebaseProjectId();
+      if (!projectId) {
+        adminReady = false;
+        return false;
+      }
+      if (IS_PROD || process.env.GOOGLE_APPLICATION_CREDENTIALS) {
+        initializeApp({ credential: applicationDefault(), projectId });
+      } else {
+        initializeApp({ projectId });
+      }
+    }
+    adminReady = true;
+    return true;
+  } catch {
+    adminReady = false;
+    return false;
+  }
+}
+
+function getAdminDb() {
+  if (!ensureFirebaseAdmin()) return null;
+  try {
+    return getAdminFirestore();
+  } catch {
+    return null;
+  }
+}
+
+let vapidConfigured = false;
+function ensureWebPushVapid(): boolean {
+  if (vapidConfigured) return true;
+  const pub = (process.env.VAPID_PUBLIC_KEY || '').trim();
+  const priv = (process.env.VAPID_PRIVATE_KEY || '').trim();
+  const subject = (process.env.VAPID_SUBJECT || 'mailto:marc.richard4@gmail.com').trim();
+  if (!pub || !priv) return false;
+  try {
+    webpush.setVapidDetails(subject, pub, priv);
+    vapidConfigured = true;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+interface StoredPushSubscription {
+  endpoint: string;
+  expirationTime?: number | null;
+  keys: {
+    p256dh: string;
+    auth: string;
+  };
+}
+
+async function queryDohRecords(
+  hostname: string,
+  type: 'A' | 'CNAME' | 'TXT' | 'CAA'
+): Promise<{ ok: boolean; ad: boolean; answers: Array<{ type?: number; data?: string }> }> {
+  try {
+    const resp = await fetch(
+      `https://cloudflare-dns.com/dns-query?name=${encodeURIComponent(hostname)}&type=${type}&do=1`,
+      { headers: { Accept: 'application/dns-json' }, signal: AbortSignal.timeout(3500) }
+    );
+    if (!resp.ok) return { ok: false, ad: false, answers: [] };
+    const json = (await resp.json()) as {
+      AD?: boolean;
+      Answer?: Array<{ type?: number; data?: string }>;
+    };
+    return {
+      ok: true,
+      ad: Boolean(json.AD),
+      answers: Array.isArray(json.Answer) ? json.Answer : [],
+    };
+  } catch {
+    return { ok: false, ad: false, answers: [] };
+  }
+}
+
+async function probeDomainSentinel(rawHostname: string): Promise<SentinelDomainCheckResult> {
+  const checkedAtIso = new Date().toISOString();
+  const hostname = normalizeSentinelDomain(rawHostname) || rawHostname.trim().toLowerCase();
+  const emptyFail = (error: string): SentinelDomainCheckResult => ({
+    hostname,
+    httpsOk: false,
+    httpStatus: 0,
+    grade: 'F',
+    score: 0,
+    tlsDaysRemaining: null,
+    tlsIssuer: '',
+    dnsA: [],
+    dnsCname: [],
+    dnssecValid: false,
+    hasCaa: false,
+    hasSpf: false,
+    hasDmarc: false,
+    checkedAtIso,
+    error,
+  });
+
+  if (!normalizeSentinelDomain(hostname)) {
+    return emptyFail('Nom de domaine invalide ou privé.');
+  }
+
+  let resolvedAddrs: Array<{ address: string; family: number }>;
+  try {
+    resolvedAddrs = await dns.lookup(hostname, { all: true });
+  } catch {
+    return emptyFail('Domaine introuvable via DNS.');
+  }
+  if (
+    resolvedAddrs.length === 0 ||
+    resolvedAddrs.some((addr) => isDisallowedPublicIp(addr.address))
+  ) {
+    return emptyFail('Adresse privée ou réservée bloquée (anti-SSRF).');
+  }
+
+  const pinnedAddr = resolvedAddrs[0];
+  const pinnedFamily = pinnedAddr.family === 6 ? 6 : 4;
+  const pinnedLookup: net.LookupFunction = (_host, options, cb) => {
+    const callback = typeof options === 'function' ? options : cb;
+    const wantAll = typeof options === 'object' && options !== null && Boolean(options.all);
+    if (wantAll) {
+      (
+        callback as (
+          err: NodeJS.ErrnoException | null,
+          addresses: dnsTypes.LookupAddress[]
+        ) => void
+      )(null, [{ address: pinnedAddr.address, family: pinnedFamily }]);
+    } else {
+      (
+        callback as (
+          err: NodeJS.ErrnoException | null,
+          address: string,
+          family: number
+        ) => void
+      )(null, pinnedAddr.address, pinnedFamily);
+    }
+  };
+
+  let httpStatus = 0;
+  let tlsDaysRemaining: number | null = null;
+  let tlsIssuer = '';
+  const responseHeaders: Record<string, string> = {};
+
+  try {
+    const probe = await new Promise<{
+      statusCode: number;
+      headers: Record<string, string>;
+      tlsDays: number | null;
+      issuer: string;
+    }>((resolve, reject) => {
+      let settled = false;
+      const fail = (err: Error) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        reject(err);
+      };
+
+      const reqOut = https.request(
+        {
+          hostname,
+          port: 443,
+          path: '/',
+          method: 'GET',
+          servername: hostname,
+          agent: false,
+          lookup: pinnedLookup,
+          headers: { Host: hostname, 'User-Agent': 'Vigilys-Sentinel/2.0' },
+        },
+        (resIn) => {
+          if (settled) {
+            resIn.destroy();
+            return;
+          }
+          settled = true;
+          clearTimeout(timer);
+
+          const sock = resIn.socket as tls.TLSSocket | undefined;
+          let tlsDays: number | null = null;
+          let issuer = '';
+          try {
+            const cert = sock?.getPeerCertificate?.();
+            if (cert && typeof cert.valid_to === 'string') {
+              const expMs = Date.parse(cert.valid_to);
+              if (Number.isFinite(expMs)) {
+                tlsDays = Math.floor((expMs - Date.now()) / 86_400_000);
+              }
+            }
+            if (cert?.issuer && typeof cert.issuer === 'object') {
+              issuer = String(cert.issuer.O || cert.issuer.CN || '').slice(0, 60);
+            }
+          } catch {
+            // ignore cert read edge cases
+          }
+
+          const collected: Record<string, string> = {};
+          for (const [key, value] of Object.entries(resIn.headers)) {
+            if (typeof value === 'string') collected[key.toLowerCase()] = value;
+            else if (Array.isArray(value)) collected[key.toLowerCase()] = value.join(', ');
+          }
+          const statusCode = resIn.statusCode ?? 0;
+          resIn.destroy();
+          resolve({ statusCode, headers: collected, tlsDays, issuer });
+        }
+      );
+
+      const timer = setTimeout(() => reqOut.destroy(new Error('ETIMEDOUT')), 5500);
+      reqOut.setTimeout(5500, () => reqOut.destroy(new Error('ETIMEDOUT')));
+      reqOut.on('error', (err) => fail(err instanceof Error ? err : new Error(String(err))));
+      reqOut.end();
+    });
+
+    httpStatus = probe.statusCode;
+    tlsDaysRemaining = probe.tlsDays;
+    tlsIssuer = probe.issuer;
+    Object.assign(responseHeaders, probe.headers);
+  } catch (err) {
+    return emptyFail(err instanceof Error ? err.message : 'Connexion HTTPS impossible.');
+  }
+
+  const [aRes, cnameRes, caaRes, txtRes, dmarcRes] = await Promise.all([
+    queryDohRecords(hostname, 'A'),
+    queryDohRecords(hostname, 'CNAME'),
+    queryDohRecords(hostname, 'CAA'),
+    queryDohRecords(hostname, 'TXT'),
+    queryDohRecords(`_dmarc.${hostname}`, 'TXT'),
+  ]);
+
+  const dnsA = aRes.answers
+    .filter((a) => a.type === 1 && typeof a.data === 'string')
+    .map((a) => String(a.data).trim())
+    .slice(0, 6);
+  const dnsCname = cnameRes.answers
+    .filter((a) => a.type === 5 && typeof a.data === 'string')
+    .map((a) => String(a.data).replace(/\.$/, '').trim())
+    .slice(0, 4);
+  const dnssecValid = aRes.ad;
+  const hasCaa = caaRes.answers.length > 0;
+  const hasSpf = txtRes.answers.some((a) => /v=spf1/i.test(String(a.data || '')));
+  const hasDmarc = dmarcRes.answers.some((a) => /v=dmarc1/i.test(String(a.data || '')));
+
+  const report = gradeWebsiteSecurityHeaders({
+    url: `https://${hostname}/`,
+    hostname,
+    httpStatus,
+    httpsEnforced: true,
+    headers: responseHeaders,
+    dnssecValid,
+    hasCaa,
+  });
+
+  return {
+    hostname,
+    httpsOk: httpStatus > 0 && httpStatus < 500,
+    httpStatus,
+    grade: report.grade,
+    score: report.score,
+    tlsDaysRemaining,
+    tlsIssuer,
+    dnsA,
+    dnsCname,
+    dnssecValid,
+    hasCaa,
+    hasSpf,
+    hasDmarc,
+    checkedAtIso,
+  };
+}
+
+async function probeEmailSentinel(email: string): Promise<SentinelEmailCheckResult> {
+  const clean = email.trim().toLowerCase();
+  const checkedAtIso = new Date().toISOString();
+  if (!EMAIL_STRICT_REGEX.test(clean)) {
+    return { email: clean, breachCount: 0, breachNames: [], checkedAtIso };
+  }
+  try {
+    const resp = await fetch(`https://api.xposedornot.com/v1/check-email/${encodeURIComponent(clean)}`, {
+      headers: { Accept: 'application/json', 'User-Agent': 'Vigilys-Sentinel/2.0' },
+      signal: AbortSignal.timeout(6000),
+    });
+    if (!resp.ok) {
+      return { email: clean, breachCount: 0, breachNames: [], checkedAtIso };
+    }
+    const json = (await resp.json()) as { breaches?: string[][] };
+    const names = Array.isArray(json.breaches)
+      ? Array.from(new Set(json.breaches.flat().filter((x): x is string => typeof x === 'string'))).slice(0, 30)
+      : [];
+    return {
+      email: clean,
+      breachCount: names.length,
+      breachNames: names,
+      checkedAtIso,
+    };
+  } catch {
+    return { email: clean, breachCount: 0, breachNames: [], checkedAtIso };
+  }
+}
+
+async function runWithConcurrency<T, R>(
+  items: T[],
+  concurrency: number,
+  worker: (item: T) => Promise<R>
+): Promise<R[]> {
+  const results: R[] = new Array(items.length);
+  let cursor = 0;
+  const runners = Array.from({ length: Math.min(concurrency, items.length) }, async () => {
+    while (cursor < items.length) {
+      const idx = cursor++;
+      results[idx] = await worker(items[idx]);
+    }
+  });
+  await Promise.all(runners);
+  return results;
+}
+
+async function discoverCloudflareZoneDomains(): Promise<string[]> {
+  const token = (process.env.CLOUDFLARE_API_TOKEN || '').trim();
+  const zoneId = (process.env.CLOUDFLARE_ZONE_ID || '').trim();
+  if (!token || !zoneId) return [];
+  try {
+    const resp = await fetch(
+      `https://api.cloudflare.com/client/v4/zones/${encodeURIComponent(zoneId)}/dns_records?per_page=100`,
+      {
+        headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
+        signal: AbortSignal.timeout(5000),
+      }
+    );
+    if (!resp.ok) return [];
+    const json = (await resp.json()) as {
+      success?: boolean;
+      result?: Array<{ type?: string; name?: string }>;
+    };
+    if (!json.success || !Array.isArray(json.result)) return [];
+    return Array.from(
+      new Set(
+        json.result
+          .filter((r) => (r.type === 'A' || r.type === 'AAAA' || r.type === 'CNAME') && r.name && !r.name.startsWith('_'))
+          .map((r) => normalizeSentinelDomain(String(r.name)))
+          .filter((d): d is string => Boolean(d))
+      )
+    );
+  } catch {
+    return [];
+  }
+}
+
+async function runSentinelSweep(params: {
+  ownerUid: string;
+  ownerEmail?: string;
+  trigger: 'cron' | 'manual';
+}): Promise<{
+  latest: SentinelSnapshot;
+  diffsCount: number;
+  newAlertsCount: number;
+}> {
+  const db = getAdminDb();
+  const config: SentinelConfig = {
+    ownerId: params.ownerUid,
+    monitoredDomains: [...DEFAULT_HUBPERSO_DOMAINS],
+    monitoredEmails: params.ownerEmail ? [params.ownerEmail.toLowerCase()] : [],
+    autoTriageEnabled: true,
+    pushEnabled: true,
+  };
+  let previous: SentinelSnapshot | null = null;
+
+  if (db) {
+    try {
+      const [cfgSnap, prevSnap, profSnap] = await Promise.all([
+        db.doc(`users/${params.ownerUid}/sentinel/config`).get(),
+        db.doc(`users/${params.ownerUid}/sentinel/latest`).get(),
+        db.doc(`users/${params.ownerUid}/private/profile`).get(),
+      ]);
+      if (cfgSnap.exists) {
+        const d = cfgSnap.data() as Partial<SentinelConfig>;
+        if (Array.isArray(d.monitoredDomains) && d.monitoredDomains.length > 0) {
+          config.monitoredDomains = d.monitoredDomains
+            .map((x) => normalizeSentinelDomain(String(x)))
+            .filter((x): x is string => Boolean(x))
+            .slice(0, 30);
+        }
+        if (Array.isArray(d.monitoredEmails)) {
+          config.monitoredEmails = d.monitoredEmails
+            .map((x) => String(x).trim().toLowerCase())
+            .filter((x) => EMAIL_STRICT_REGEX.test(x))
+            .slice(0, 15);
+        }
+        if (typeof d.autoTriageEnabled === 'boolean') config.autoTriageEnabled = d.autoTriageEnabled;
+        if (typeof d.pushEnabled === 'boolean') config.pushEnabled = d.pushEnabled;
+      }
+      if (profSnap.exists) {
+        const p = profSnap.data() as { email?: string; monitoredIdentifiers?: string[] };
+        const extra = [p.email, ...(Array.isArray(p.monitoredIdentifiers) ? p.monitoredIdentifiers : [])]
+          .filter((x): x is string => typeof x === 'string')
+          .map((x) => x.trim().toLowerCase())
+          .filter((x) => EMAIL_STRICT_REGEX.test(x));
+        config.monitoredEmails = Array.from(new Set([...config.monitoredEmails, ...extra])).slice(0, 8);
+      }
+      if (prevSnap.exists) {
+        previous = prevSnap.data() as SentinelSnapshot;
+      }
+    } catch {
+      // Fall back cleanly to defaults if Firestore read fails
+    }
+  }
+
+  const cfDomains = await discoverCloudflareZoneDomains();
+  const domainTargets = Array.from(new Set([...config.monitoredDomains, ...cfDomains])).slice(0, 30);
+  const emailTargets = Array.from(new Set(config.monitoredEmails)).slice(0, 8);
+
+  const [domainResults, emailResults] = await Promise.all([
+    runWithConcurrency(domainTargets, 4, (dom) => probeDomainSentinel(dom)),
+    runWithConcurrency(emailTargets, 3, (em) => probeEmailSentinel(em)),
+  ]);
+
+  const runAtIso = new Date().toISOString();
+  const preliminary: SentinelSnapshot = {
+    runAtIso,
+    trigger: params.trigger,
+    domains: domainResults,
+    emails: emailResults,
+    newAlertsCount: 0,
+    summaryFr: '',
+  };
+
+  const diffs = diffSentinelSnapshots(previous, preliminary);
+  const alerts = buildSentinelAlerts(diffs, params.ownerUid, runAtIso);
+
+  if (alerts.length > 0 && config.autoTriageEnabled && process.env.GEMINI_API_KEY) {
+    try {
+      const ai = createDecisionsClient();
+      for (const alert of alerts.slice(0, 5)) {
+        const fenced = wrapUntrustedPromptData({
+          title: alert.title,
+          source: alert.source,
+          identifier: alert.identifier,
+          exposedData: alert.exposedData,
+        });
+        const res = await ai.decisions.create({
+          model: 'gemini-decision-1',
+          input: [{ type: 'text', text: `Evaluate passive telemetry:\n${fenced.block}` }],
+          questions: {
+            requires_immediate_rotation: {
+              type: 'noul',
+              instructions: 'Does this alert require immediate action today?',
+              criteria: {
+                true_description: 'Active outage, expiring TLS <= 7d, new credential breach, or DNS hijack.',
+                false_description: 'Low-risk header improvement or informational change.',
+              },
+            },
+            severity_rubric: {
+              type: 'score',
+              instructions: 'Rate severity from 0 (noise) to 4 (critical).',
+              criteria: SEVERITY_RUBRIC,
+            },
+          },
+        });
+        const sev = res.answers?.severity_rubric;
+        const rot = res.answers?.requires_immediate_rotation;
+        if (sev?.type === 'score') {
+          if (sev.score >= 3.4) alert.severity = 'critical';
+          else if (sev.score >= 2.4) alert.severity = 'high';
+          else if (sev.score >= 1.4) alert.severity = 'medium';
+          else alert.severity = 'low';
+        }
+        if (rot?.type === 'noul' && rot.noul >= 0.65) {
+          alert.remediation = `[Priorité IA] ${alert.remediation}`.slice(0, 300);
+        }
+      }
+    } catch {
+      // Never block Sentinel sweep if Gemini quota/network fails
+    }
+  }
+
+  const latest: SentinelSnapshot = {
+    ...preliminary,
+    newAlertsCount: alerts.length,
+    summaryFr: buildSentinelSummaryFr(domainResults, emailResults, alerts.length),
+  };
+
+  if (db) {
+    try {
+      await db.doc(`users/${params.ownerUid}/sentinel/latest`).set(latest);
+
+      const wsRef = db.doc(`users/${params.ownerUid}`);
+      const wsSnap = await wsRef.get();
+      if (!wsSnap.exists) {
+        await wsRef.set({
+          ownerId: params.ownerUid,
+          createdAt: FieldValue.serverTimestamp(),
+        });
+      }
+
+      for (const alert of alerts) {
+        const { id, ...alertData } = alert;
+        await db.doc(`users/${params.ownerUid}/alerts/${id}`).set(
+          {
+            ...alertData,
+            createdAt: FieldValue.serverTimestamp(),
+            updatedAt: FieldValue.serverTimestamp(),
+          },
+          { merge: true }
+        );
+      }
+
+      if (alerts.length > 0 && config.pushEnabled && ensureWebPushVapid()) {
+        const pushSnap = await db.doc(`users/${params.ownerUid}/sentinel_private/push`).get();
+        if (pushSnap.exists) {
+          const data = pushSnap.data() as { subscriptions?: StoredPushSubscription[] };
+          const subs = Array.isArray(data.subscriptions) ? data.subscriptions : [];
+          if (subs.length > 0) {
+            const top = alerts[0];
+            const payload = JSON.stringify({
+              title: `Vigilys · ${alerts.length} alerte(s) Sentinelle`,
+              body: top.title,
+              url: '/',
+              tag: 'vigilys-sentinel-alert',
+            });
+            const surviving: StoredPushSubscription[] = [];
+            for (const sub of subs) {
+              try {
+                await webpush.sendNotification(sub, payload);
+                surviving.push(sub);
+              } catch (err) {
+                const statusCode =
+                  err && typeof err === 'object' && 'statusCode' in err
+                    ? Number((err as { statusCode?: unknown }).statusCode)
+                    : 0;
+                if (statusCode !== 404 && statusCode !== 410) {
+                  surviving.push(sub);
+                }
+              }
+            }
+            if (surviving.length !== subs.length) {
+              await db
+                .doc(`users/${params.ownerUid}/sentinel_private/push`)
+                .set({ subscriptions: surviving, updatedAt: FieldValue.serverTimestamp() });
+            }
+          }
+        }
+      }
+    } catch {
+      // Keep returning latest telemetry even if Firestore write encounters a transient error
+    }
+  }
+
+  return { latest, diffsCount: diffs.length, newAlertsCount: alerts.length };
+}
+
+// ----------------------------------------------------------------------------
+// 8. Web Push VAPID & 24/7 Sentinel Endpoints
+// ----------------------------------------------------------------------------
+app.get('/api/push/vapid-public-key', (_req, res) => {
+  const pub = (process.env.VAPID_PUBLIC_KEY || '').trim();
+  const priv = (process.env.VAPID_PRIVATE_KEY || '').trim();
+  res.status(200).json({
+    configured: Boolean(pub && priv),
+    publicKey: pub && priv ? pub : '',
+  });
+});
+
+app.post(
+  '/api/push/subscribe',
+  requireHardenedWebSession,
+  requireVerifiedFirebaseUser(),
+  async (req, res) => {
+    const db = getAdminDb();
+    if (!db) {
+      res.status(503).json({ error: 'Stockage serveur indisponible.' });
+      return;
+    }
+    const uid = (req as AuthenticatedRequest).firebaseUid!;
+    const rawSub = req.body?.subscription as Partial<StoredPushSubscription> | undefined;
+    const endpoint = typeof rawSub?.endpoint === 'string' ? rawSub.endpoint.trim() : '';
+    const p256dh = typeof rawSub?.keys?.p256dh === 'string' ? rawSub.keys.p256dh.trim() : '';
+    const authKey = typeof rawSub?.keys?.auth === 'string' ? rawSub.keys.auth.trim() : '';
+
+    if (
+      !endpoint ||
+      !/^https:\/\//i.test(endpoint) ||
+      endpoint.length > 600 ||
+      p256dh.length < 20 ||
+      p256dh.length > 200 ||
+      authKey.length < 10 ||
+      authKey.length > 100
+    ) {
+      res.status(400).json({ error: 'Abonnement Web Push invalide.' });
+      return;
+    }
+
+    try {
+      const ref = db.doc(`users/${uid}/sentinel_private/push`);
+      const snap = await ref.get();
+      const prev = snap.exists
+        ? ((snap.data() as { subscriptions?: StoredPushSubscription[] }).subscriptions || [])
+        : [];
+      const nextSub: StoredPushSubscription = {
+        endpoint,
+        expirationTime: typeof rawSub?.expirationTime === 'number' ? rawSub.expirationTime : null,
+        keys: { p256dh, auth: authKey },
+      };
+      const merged = [nextSub, ...prev.filter((s) => s.endpoint !== endpoint)].slice(0, 6);
+      await ref.set({ subscriptions: merged, updatedAt: FieldValue.serverTimestamp() });
+      res.status(200).json({ ok: true, count: merged.length });
+    } catch {
+      res.status(500).json({ error: 'Impossible d’enregistrer l’abonnement push.' });
+    }
+  }
+);
+
+app.post(
+  '/api/push/unsubscribe',
+  requireHardenedWebSession,
+  requireVerifiedFirebaseUser(),
+  async (req, res) => {
+    const db = getAdminDb();
+    if (!db) {
+      res.status(200).json({ ok: true });
+      return;
+    }
+    const uid = (req as AuthenticatedRequest).firebaseUid!;
+    const endpoint = typeof req.body?.endpoint === 'string' ? req.body.endpoint.trim() : '';
+    try {
+      const ref = db.doc(`users/${uid}/sentinel_private/push`);
+      const snap = await ref.get();
+      if (snap.exists) {
+        const prev = (snap.data() as { subscriptions?: StoredPushSubscription[] }).subscriptions || [];
+        const remaining = endpoint ? prev.filter((s) => s.endpoint !== endpoint) : [];
+        await ref.set({ subscriptions: remaining, updatedAt: FieldValue.serverTimestamp() });
+      }
+      res.status(200).json({ ok: true });
+    } catch {
+      res.status(500).json({ error: 'Erreur lors de la désinscription push.' });
+    }
+  }
+);
+
+app.get(
+  '/api/sentinel/status',
+  requireHardenedWebSession,
+  requireAiOwnerUser,
+  async (req, res) => {
+    const uid = (req as AuthenticatedRequest).firebaseUid!;
+    const email = (req as AuthenticatedRequest).firebaseEmail || '';
+    const db = getAdminDb();
+    let config: SentinelConfig = {
+      ownerId: uid,
+      monitoredDomains: [...DEFAULT_HUBPERSO_DOMAINS],
+      monitoredEmails: email ? [email] : [],
+      autoTriageEnabled: true,
+      pushEnabled: true,
+    };
+    let latest: SentinelSnapshot | null = null;
+    let pushSubscribed = false;
+
+    if (db) {
+      try {
+        const [cfgSnap, latSnap, pushSnap] = await Promise.all([
+          db.doc(`users/${uid}/sentinel/config`).get(),
+          db.doc(`users/${uid}/sentinel/latest`).get(),
+          db.doc(`users/${uid}/sentinel_private/push`).get(),
+        ]);
+        if (cfgSnap.exists) {
+          const d = cfgSnap.data() as Partial<SentinelConfig>;
+          config = {
+            ownerId: uid,
+            monitoredDomains: Array.isArray(d.monitoredDomains) ? d.monitoredDomains : config.monitoredDomains,
+            monitoredEmails: Array.isArray(d.monitoredEmails) ? d.monitoredEmails : config.monitoredEmails,
+            autoTriageEnabled: d.autoTriageEnabled ?? true,
+            pushEnabled: d.pushEnabled ?? true,
+          };
+        }
+        if (latSnap.exists) {
+          latest = latSnap.data() as SentinelSnapshot;
+        }
+        if (pushSnap.exists) {
+          const subs = (pushSnap.data() as { subscriptions?: unknown[] }).subscriptions;
+          pushSubscribed = Array.isArray(subs) && subs.length > 0;
+        }
+      } catch {
+        // ignore read error
+      }
+    }
+
+    res.status(200).json({ config, latest, pushSubscribed });
+  }
+);
+
+app.post(
+  '/api/sentinel/config',
+  requireHardenedWebSession,
+  requireAiOwnerUser,
+  async (req, res) => {
+    const uid = (req as AuthenticatedRequest).firebaseUid!;
+    const db = getAdminDb();
+    const rawDomains = Array.isArray(req.body?.monitoredDomains) ? req.body.monitoredDomains : [];
+    const rawEmails = Array.isArray(req.body?.monitoredEmails) ? req.body.monitoredEmails : [];
+    const monitoredDomains = Array.from(
+      new Set(
+        rawDomains
+          .map((d: unknown) => normalizeSentinelDomain(String(d || '')))
+          .filter((d: string | null): d is string => Boolean(d))
+      )
+    ).slice(0, 30);
+    const monitoredEmails = Array.from(
+      new Set(
+        rawEmails
+          .map((e: unknown) => String(e || '').trim().toLowerCase())
+          .filter((e: string) => EMAIL_STRICT_REGEX.test(e))
+      )
+    ).slice(0, 15);
+    const autoTriageEnabled = req.body?.autoTriageEnabled !== false;
+    const pushEnabled = req.body?.pushEnabled !== false;
+
+    if (db) {
+      try {
+        const wsRef = db.doc(`users/${uid}`);
+        const wsSnap = await wsRef.get();
+        if (!wsSnap.exists) {
+          await wsRef.set({ ownerId: uid, createdAt: FieldValue.serverTimestamp() });
+        }
+        const cfgRef = db.doc(`users/${uid}/sentinel/config`);
+        const prev = await cfgRef.get();
+        await cfgRef.set({
+          ownerId: uid,
+          monitoredDomains,
+          monitoredEmails,
+          autoTriageEnabled,
+          pushEnabled,
+          createdAt: prev.exists ? prev.data()?.createdAt || FieldValue.serverTimestamp() : FieldValue.serverTimestamp(),
+          updatedAt: FieldValue.serverTimestamp(),
+        });
+      } catch {
+        res.status(500).json({ error: 'Impossible de sauvegarder la configuration Sentinelle.' });
+        return;
+      }
+    }
+
+    res.status(200).json({
+      config: { ownerId: uid, monitoredDomains, monitoredEmails, autoTriageEnabled, pushEnabled },
+    });
+  }
+);
+
+app.post(
+  '/api/sentinel/run-now',
+  requireHardenedWebSession,
+  requireAiOwnerUser,
+  async (req, res) => {
+    const uid = (req as AuthenticatedRequest).firebaseUid!;
+    const email = (req as AuthenticatedRequest).firebaseEmail;
+    try {
+      const result = await runSentinelSweep({ ownerUid: uid, ownerEmail: email, trigger: 'manual' });
+      res.status(200).json(result);
+    } catch {
+      res.status(500).json({ error: 'Erreur lors de l’exécution de la Sentinelle.' });
+    }
+  }
+);
+
+app.post('/api/sentinel/cron', async (req, res) => {
+  const expected = (process.env.SENTINEL_CRON_SECRET || '').trim();
+  const provided = String(req.headers['x-sentinel-cron-secret'] || '').trim();
+  if (!expected || !provided) {
+    res.status(403).json({ error: 'Accès cron refusé.' });
+    return;
+  }
+  const expBuf = Buffer.from(expected);
+  const provBuf = Buffer.from(provided);
+  if (expBuf.length !== provBuf.length || !crypto.timingSafeEqual(expBuf, provBuf)) {
+    res.status(403).json({ error: 'Secret cron invalide.' });
+    return;
+  }
+
+  const ownerEmail = (
+    process.env.SENTINEL_OWNER_EMAIL ||
+    Array.from(ALLOWED_AI_EMAILS)[0] ||
+    ''
+  ).trim().toLowerCase();
+  if (!ownerEmail || !ensureFirebaseAdmin()) {
+    res.status(503).json({ error: 'Configuration Sentinelle serveur incomplète.' });
+    return;
+  }
+
+  try {
+    const userRecord = await getAdminAuthClient().getUserByEmail(ownerEmail);
+    const result = await runSentinelSweep({
+      ownerUid: userRecord.uid,
+      ownerEmail,
+      trigger: 'cron',
+    });
+    res.status(200).json({
+      ok: true,
+      runAtIso: result.latest.runAtIso,
+      domainsChecked: result.latest.domains.length,
+      emailsChecked: result.latest.emails.length,
+      diffsCount: result.diffsCount,
+      newAlertsCount: result.newAlertsCount,
+    });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : 'Erreur lors du sweep Sentinelle.',
+    });
+  }
+});
+
 // Health endpoint for diagnostics
 app.get('/api/health', async (req, res) => {
   const geminiConfigured = Boolean(process.env.GEMINI_API_KEY);
   const firebaseAuthConfigured = Boolean(getFirebaseProjectId());
   const aiOwnerRestricted = ALLOWED_AI_EMAILS.size > 0;
+  const sentinelConfigured = Boolean((process.env.SENTINEL_CRON_SECRET || '').trim());
+  const webPushConfigured = Boolean(
+    (process.env.VAPID_PUBLIC_KEY || '').trim() && (process.env.VAPID_PRIVATE_KEY || '').trim()
+  );
 
   let aiAccessGranted = geminiConfigured && !aiOwnerRestricted;
   if (geminiConfigured && aiOwnerRestricted && req.headers.authorization) {
@@ -1372,6 +2209,8 @@ app.get('/api/health', async (req, res) => {
     firebaseAuthConfigured,
     aiOwnerRestricted,
     aiAccessGranted,
+    sentinelConfigured,
+    webPushConfigured,
   });
 });
 

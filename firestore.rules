@@ -23,6 +23,8 @@ rules_version = '2';
 //   - alerts/{alertId}: SecurityAlert (terminal state: status != 'resolved' on update)
 //   - socialAudits/{auditId}: SocialPrivacyCheck
 //   - vault/{itemId}: EncryptedVaultItem (cipher == 'AES-256-GCM')
+//   - sentinel/{docId}: SentinelConfig ('config' client RW, 'latest' client read-only; 'sentinel_private' denied)
+//   - totpSync/{docId}: EncryptedTotpSyncBundle ('bundle' client CRUD, cipher == 'AES-256-GCM')
 //
 // ===============================================================
 
@@ -59,13 +61,17 @@ service cloud.firestore {
         get(/databases/$(database)/documents/users/$(userId)).data.ownerId == userId;
     }
 
-    function isStringListBounded(arr, maxLen) {
+    function isStringListMaxLen(arr, maxLen, maxItemLen) {
       return arr is list &&
         arr.size() <= maxLen &&
         (arr.size() == 0 || (
-          arr[0] is string && arr[0].size() <= 160 &&
-          arr[arr.size() - 1] is string && arr[arr.size() - 1].size() <= 160
+          arr[0] is string && arr[0].size() <= maxItemLen &&
+          arr[arr.size() - 1] is string && arr[arr.size() - 1].size() <= maxItemLen
         ));
+    }
+
+    function isStringListBounded(arr, maxLen) {
+      return isStringListMaxLen(arr, maxLen, 160);
     }
 
     // Validation Blueprints
@@ -238,6 +244,41 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidSentinelConfig(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'monitoredDomains', 'monitoredEmails',
+          'autoTriageEnabled', 'pushEnabled', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId', 'monitoredDomains', 'monitoredEmails',
+          'autoTriageEnabled', 'pushEnabled', 'createdAt', 'updatedAt'
+        ]) &&
+        data.ownerId is string && isValidId(data.ownerId) && data.ownerId == userId && data.ownerId == request.auth.uid &&
+        isStringListMaxLen(data.monitoredDomains, 30, 120) &&
+        isStringListBounded(data.monitoredEmails, 15) &&
+        data.autoTriageEnabled is bool &&
+        data.pushEnabled is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidTotpSyncBundle(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'cipher', 'iv', 'salt', 'ciphertext', 'accountCount', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId', 'cipher', 'iv', 'salt', 'ciphertext', 'accountCount', 'createdAt', 'updatedAt'
+        ]) &&
+        data.ownerId is string && isValidId(data.ownerId) && data.ownerId == userId && data.ownerId == request.auth.uid &&
+        data.cipher == 'AES-256-GCM' &&
+        data.iv is string && data.iv.size() >= 12 && data.iv.size() <= 64 &&
+        data.salt is string && data.salt.size() >= 12 && data.salt.size() <= 64 &&
+        data.ciphertext is string && data.ciphertext.size() >= 1 && data.ciphertext.size() <= 500000 &&
+        data.accountCount is number && data.accountCount >= 0 && data.accountCount <= 100 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     // Root user workspace anchor
     match /users/{userId} {
       allow get: if isOwner(userId) && isValidId(userId);
@@ -381,6 +422,44 @@ service cloud.firestore {
             incoming().diff(existing()).affectedKeys().hasOnly(['title', 'category', 'iv', 'salt', 'ciphertext', 'sizeBytes', 'updatedAt'])
           );
         allow delete: if isOwner(userId) && isValidId(userId) && isValidId(itemId) && existing().ownerId == request.auth.uid;
+      }
+
+      // Continuous Sentinel configuration (client RW on 'config') & latest scan snapshot (Admin SDK write, client read-only on 'latest')
+      match /sentinel/{docId} {
+        allow get: if isOwner(userId) && isValidId(userId) && (docId == 'config' || docId == 'latest') && (resource == null || existing().ownerId == request.auth.uid);
+        allow list: if false;
+        allow create: if isOwner(userId) && isValidId(userId) && docId == 'config' &&
+          isValidSentinelConfig(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          hasWorkspace(userId);
+        allow update: if isOwner(userId) && isValidId(userId) && docId == 'config' &&
+          isValidSentinelConfig(incoming(), userId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          hasWorkspace(userId) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['monitoredDomains', 'monitoredEmails', 'autoTriageEnabled', 'pushEnabled', 'updatedAt']);
+        allow delete: if false;
+      }
+
+      // Zero-knowledge encrypted TOTP authenticator sync bundle
+      match /totpSync/{docId} {
+        allow get: if isOwner(userId) && isValidId(userId) && docId == 'bundle' && (resource == null || existing().ownerId == request.auth.uid);
+        allow list: if false;
+        allow create: if isOwner(userId) && isValidId(userId) && docId == 'bundle' &&
+          isValidTotpSyncBundle(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          hasWorkspace(userId);
+        allow update: if isOwner(userId) && isValidId(userId) && docId == 'bundle' &&
+          isValidTotpSyncBundle(incoming(), userId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          hasWorkspace(userId) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['iv', 'salt', 'ciphertext', 'accountCount', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(userId) && docId == 'bundle' && existing().ownerId == request.auth.uid;
       }
     }
   }

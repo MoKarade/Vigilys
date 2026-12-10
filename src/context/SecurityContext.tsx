@@ -208,6 +208,12 @@ function SecurityFacadeProvider({ children }: { children: React.ReactNode }) {
       gdprSyncingReplies: workspace.gdprSyncingReplies,
       sendGdprAutoBatch: workspace.sendGdprAutoBatch,
       syncGdprGmailReplies: workspace.syncGdprGmailReplies,
+      encryptedTotpBundle: workspace.encryptedTotpBundle,
+      saveEncryptedTotpBundle: workspace.saveEncryptedTotpBundle,
+      gmailAutoDiscoveryBusy: workspace.gmailAutoDiscoveryBusy,
+      lastGmailAutoDiscoveryAt: workspace.lastGmailAutoDiscoveryAt,
+      overdueGdprCount: workspace.overdueGdprCount,
+      runGmailAutoDiscovery: workspace.runGmailAutoDiscovery,
     }),
     [ui, lock, monitoring, workspace]
   );

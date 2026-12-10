@@ -118,7 +118,10 @@ async function persistEncryptedTotpAccounts(
 export function UniversalTwoFactorTool() {
   const {
     profile,
+    isCloudConnected,
     vaultSessionPassphrase,
+    encryptedTotpBundle,
+    saveEncryptedTotpBundle,
     saveTwoFactorSetup,
     autoSetup2FA,
     addVaultItem,
@@ -178,6 +181,11 @@ export function UniversalTwoFactorTool() {
   // RFC 6238 Proof
   const [proof, setProof] = useState<Rfc6238ProofResult | null>(null);
   const [proving, setProving] = useState(false);
+
+  const lastSyncedCloudPayloadRef = useRef<string>('');
+  const [cloudSyncStatus, setCloudSyncStatus] = useState<'idle' | 'synced' | 'locked' | 'local'>(
+    'local'
+  );
 
   const effectiveStoreKey = vaultSessionPassphrase || customStorePassphrase;
 
@@ -263,14 +271,131 @@ export function UniversalTwoFactorTool() {
     };
   }, [effectiveStoreKey]);
 
-  // Persist AES-256-GCM encrypted TOTP accounts when accounts change (only after load & if unlocked)
+  // Persist AES-256-GCM encrypted TOTP accounts locally AND sync encrypted bundle to Firestore
   useEffect(() => {
     if (!accountsLoaded || storeLocked) return;
     const key = effectiveStoreKey || getOrCreateLocalUnlockKey();
     void persistEncryptedTotpAccounts(accounts, key).catch(() => {
       // ignore storage quota errors
     });
-  }, [accounts, accountsLoaded, storeLocked, effectiveStoreKey]);
+
+    if (!isCloudConnected) {
+      setCloudSyncStatus('local');
+      return;
+    }
+    if (!vaultSessionPassphrase) {
+      setCloudSyncStatus('locked');
+      return;
+    }
+
+    const canonical = JSON.stringify(
+      accounts.slice(0, 80).map((a) => ({ id: a.id, issuer: a.issuer, secret: a.secret }))
+    );
+    if (canonical === lastSyncedCloudPayloadRef.current) {
+      setCloudSyncStatus('synced');
+      return;
+    }
+
+    let cancelled = false;
+    void (async () => {
+      try {
+        const blob = await encryptVaultPayload(
+          JSON.stringify(accounts.slice(0, 80)),
+          vaultSessionPassphrase
+        );
+        if (cancelled) return;
+        lastSyncedCloudPayloadRef.current = canonical;
+        await saveEncryptedTotpBundle({
+          cipher: 'AES-256-GCM',
+          iv: blob.iv,
+          salt: blob.salt,
+          ciphertext: blob.ciphertext,
+          accountCount: Math.min(80, accounts.length),
+        });
+        if (!cancelled) setCloudSyncStatus('synced');
+      } catch {
+        // ignore transient encryption/upload failure
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    accounts,
+    accountsLoaded,
+    storeLocked,
+    effectiveStoreKey,
+    isCloudConnected,
+    vaultSessionPassphrase,
+    saveEncryptedTotpBundle,
+  ]);
+
+  // Hydrate & merge cloud encrypted TOTP bundle when unlocked on another device
+  useEffect(() => {
+    if (!isCloudConnected) {
+      setCloudSyncStatus('local');
+      return;
+    }
+    if (!vaultSessionPassphrase) {
+      setCloudSyncStatus('locked');
+      return;
+    }
+    if (!encryptedTotpBundle || !accountsLoaded || storeLocked) return;
+
+    let cancelled = false;
+    void (async () => {
+      try {
+        const decrypted = await decryptVaultPayload(
+          {
+            iv: encryptedTotpBundle.iv,
+            salt: encryptedTotpBundle.salt,
+            ciphertext: encryptedTotpBundle.ciphertext,
+          },
+          vaultSessionPassphrase
+        );
+        const cloudList = JSON.parse(decrypted);
+        if (!Array.isArray(cloudList) || cancelled) return;
+        const safeCloud = cloudList.slice(0, 80) as TotpAccount[];
+
+        const mergedById = new Map<string, TotpAccount>();
+        for (const acc of accounts) {
+          if (acc?.id) mergedById.set(acc.id, acc);
+        }
+        for (const acc of safeCloud) {
+          if (acc?.id && !mergedById.has(acc.id)) {
+            mergedById.set(acc.id, acc);
+          }
+        }
+        const merged = Array.from(mergedById.values()).slice(0, 80);
+        const currentCanonical = JSON.stringify(
+          accounts.slice(0, 80).map((a) => ({ id: a.id, issuer: a.issuer, secret: a.secret }))
+        );
+        const mergedCanonical = JSON.stringify(
+          merged.map((a) => ({ id: a.id, issuer: a.issuer, secret: a.secret }))
+        );
+
+        lastSyncedCloudPayloadRef.current = mergedCanonical;
+        setCloudSyncStatus('synced');
+        if (!cancelled && mergedCanonical !== currentCanonical) {
+          setAccounts(merged);
+        }
+      } catch {
+        if (!cancelled) setCloudSyncStatus('locked');
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    accounts,
+    accountsLoaded,
+    encryptedTotpBundle,
+    isCloudConnected,
+    storeLocked,
+    vaultSessionPassphrase,
+  ]);
 
   // Only sync `secret` from profile when `profile.twoFactorSecret` itself changes (never revert "Nouvelle clé")
   useEffect(() => {
@@ -744,6 +869,13 @@ export function UniversalTwoFactorTool() {
               <p className="text-xs text-[#5C554D] dark:text-[#A39B8F]">
                 Stockage local chiffré AES-256-GCM · Compatible Google Authenticator, Aegis, 2FAS, Bitwarden et 1Password.
               </p>
+              {isCloudConnected && (
+                <p className="text-[11px] font-mono text-[var(--accent)]">
+                  {cloudSyncStatus === 'synced'
+                    ? 'Sync cloud chiffrée active (multi-appareils)'
+                    : 'Déverrouillez le coffre pour la sync cloud multi-appareils'}
+                </p>
+              )}
             </div>
 
             <div className="flex items-center gap-2">

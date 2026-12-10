@@ -86,6 +86,7 @@ import {
   type GdprDispatchRecord,
   type GdprEmailStage,
 } from '../utils/gdprAutomation';
+import { computeOverdueGdprDispatches, scanGmailAutoPilot } from '../utils/gmailAutoPilot';
 import {
   auditGoogleWorkspaceServices,
   DEFAULT_GOOGLE_SERVICES,
@@ -210,6 +211,14 @@ function formatDateTimeFr(date: Date = new Date()): string {
   return `${d} · ${t}`;
 }
 
+export interface EncryptedTotpSyncBundle {
+  cipher: 'AES-256-GCM';
+  iv: string;
+  salt: string;
+  ciphertext: string;
+  accountCount: number;
+}
+
 export interface AuthWorkspaceContextValue {
   user: User | null;
   authReady: boolean;
@@ -314,6 +323,17 @@ export interface AuthWorkspaceContextValue {
     confirmedRemoved: number;
     needsReauth: boolean;
   }>;
+  encryptedTotpBundle: EncryptedTotpSyncBundle | null;
+  saveEncryptedTotpBundle: (bundle: EncryptedTotpSyncBundle) => Promise<void>;
+  gmailAutoDiscoveryBusy: boolean;
+  lastGmailAutoDiscoveryAt: string | null;
+  overdueGdprCount: number;
+  runGmailAutoDiscovery: (explicitToken?: string) => Promise<{
+    scannedMessages: number;
+    addedServices: number;
+    newAlertsCount: number;
+    needsReauth: boolean;
+  }>;
 }
 
 const AuthWorkspaceContext = createContext<AuthWorkspaceContextValue | null>(null);
@@ -357,6 +377,12 @@ export function AuthWorkspaceProvider({ children }: { children: React.ReactNode 
 
   // Strictly RAM-only plaintext TOTP secret (never persisted to localStorage or Firestore)
   const [ramTwoFactorSecret, setRamTwoFactorSecret] = useState<string | null>(null);
+  const [encryptedTotpBundle, setEncryptedTotpBundle] =
+    useState<EncryptedTotpSyncBundle | null>(null);
+  const [gmailAutoDiscoveryBusy, setGmailAutoDiscoveryBusy] = useState(false);
+  const [lastGmailAutoDiscoveryAt, setLastGmailAutoDiscoveryAt] = useState<string | null>(null);
+  const lastAutoDriveBackupTryMsRef = useRef<number>(0);
+  const sessionGmailAutoPilotRanRef = useRef<boolean>(false);
 
   const [lastFullScanAt, setLastFullScanAt] = useState<string | null>(null);
   const [isScanning, setIsScanning] = useState(false);
@@ -693,6 +719,34 @@ export function AuthWorkspaceProvider({ children }: { children: React.ReactNode 
             (err) => handleFirestoreError(err, OperationType.LIST, alertsPath)
           )
         );
+
+        unsubs.push(
+          onSnapshot(
+            doc(firestore, 'users', uid, 'totpSync', 'bundle'),
+            (snap) => {
+              if (!snap.exists()) {
+                setEncryptedTotpBundle(null);
+                return;
+              }
+              const d = snap.data();
+              if (
+                d?.cipher === 'AES-256-GCM' &&
+                typeof d.iv === 'string' &&
+                typeof d.salt === 'string' &&
+                typeof d.ciphertext === 'string'
+              ) {
+                setEncryptedTotpBundle({
+                  cipher: 'AES-256-GCM',
+                  iv: d.iv,
+                  salt: d.salt,
+                  ciphertext: d.ciphertext,
+                  accountCount: typeof d.accountCount === 'number' ? d.accountCount : 0,
+                });
+              }
+            },
+            (err) => handleFirestoreError(err, OperationType.GET, `users/${uid}/totpSync/bundle`)
+          )
+        );
       } catch (err) {
         handleFirestoreError(err, OperationType.GET, `users/${uid}`);
       } finally {
@@ -754,6 +808,8 @@ export function AuthWorkspaceProvider({ children }: { children: React.ReactNode 
   const handleWorkspaceLocked = useCallback(() => {
     setRotatedPasswords([]);
     setRamTwoFactorSecret(null);
+    setEncryptedTotpBundle(null);
+    sessionGmailAutoPilotRanRef.current = false;
   }, []);
 
   useEffect(() => {
@@ -813,6 +869,163 @@ export function AuthWorkspaceProvider({ children }: { children: React.ReactNode 
       return [...prev.slice(-59), point];
     });
   }, [summary.globalScore]);
+
+  const saveEncryptedTotpBundle = useCallback(
+    async (bundle: EncryptedTotpSyncBundle) => {
+      setEncryptedTotpBundle(bundle);
+      if (!isCloudConnected || !user || !db) return;
+      const path = `users/${user.uid}/totpSync/bundle`;
+      const ref = doc(db, 'users', user.uid, 'totpSync', 'bundle');
+      const count = Math.max(0, Math.min(100, Math.floor(bundle.accountCount)));
+      try {
+        const existingSnap = await getDoc(ref);
+        if (existingSnap.exists()) {
+          await updateDoc(ref, {
+            iv: bundle.iv,
+            salt: bundle.salt,
+            ciphertext: bundle.ciphertext,
+            accountCount: count,
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          await setDoc(ref, {
+            ownerId: user.uid,
+            cipher: 'AES-256-GCM',
+            iv: bundle.iv,
+            salt: bundle.salt,
+            ciphertext: bundle.ciphertext,
+            accountCount: count,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+      } catch (error) {
+        handleFirestoreError(error, OperationType.WRITE, path);
+      }
+    },
+    [isCloudConnected, user]
+  );
+
+  const overdueGdprCount = useMemo(
+    () => computeOverdueGdprDispatches(brokers, gdprDispatches).length,
+    [brokers, gdprDispatches]
+  );
+
+  const runGmailAutoDiscovery = useCallback(
+    async (explicitToken?: string) => {
+      if (radioSilence.active) {
+        return { scannedMessages: 0, addedServices: 0, newAlertsCount: 0, needsReauth: false };
+      }
+      const token = explicitToken || getGoogleAccessToken();
+      if (!token) {
+        return { scannedMessages: 0, addedServices: 0, newAlertsCount: 0, needsReauth: true };
+      }
+
+      setGmailAutoDiscoveryBusy(true);
+      try {
+        const ownerId = isCloudConnected && user ? user.uid : LOCAL_OWNER_ID;
+        const existingIds = new Set(alerts.map((a) => a.id));
+        const res = await scanGmailAutoPilot(
+          token,
+          services,
+          existingIds,
+          ownerId,
+          user?.email || profile.email
+        );
+
+        if (res.authError) {
+          return { scannedMessages: 0, addedServices: 0, newAlertsCount: 0, needsReauth: true };
+        }
+
+        const today = formatDateFr();
+        const createdItems: ConnectedService[] = res.discoveredServices.map((svc) => ({
+          ...svc,
+          id: secureRandomId('svc'),
+          ownerId,
+          name: svc.name.trim().slice(0, 80),
+          category: svc.category.trim().slice(0, 50),
+          accountEmail: svc.accountEmail.trim().slice(0, 160),
+          trackersBlocked: 0,
+          lastAudited: today,
+        }));
+
+        const verifiedSet = new Set(res.verified2faServices.map((s) => s.toLowerCase()));
+        if (createdItems.length > 0 || verifiedSet.size > 0) {
+          setServices((prev) => {
+            const updated = prev.map((s) =>
+              verifiedSet.has(s.name.toLowerCase()) && !s.twoFactorEnabled
+                ? {
+                    ...s,
+                    twoFactorEnabled: true,
+                    privacyScore: Math.min(100, s.privacyScore + 12),
+                    lastAudited: today,
+                  }
+                : s
+            );
+            return [...createdItems, ...updated];
+          });
+
+          if (isCloudConnected && user && db) {
+            const firestore = db;
+            const uid = user.uid;
+            await Promise.all([
+              ...createdItems.map(async (item) => {
+                const path = `users/${uid}/services/${item.id}`;
+                try {
+                  const { id: _ignore, ...docData } = item;
+                  await setDoc(doc(firestore, 'users', uid, 'services', item.id), {
+                    ...docData,
+                    ownerId: uid,
+                    createdAt: serverTimestamp(),
+                    updatedAt: serverTimestamp(),
+                  });
+                } catch (error) {
+                  handleFirestoreError(error, OperationType.CREATE, path);
+                }
+              }),
+              ...services
+                .filter((s) => verifiedSet.has(s.name.toLowerCase()) && !s.twoFactorEnabled)
+                .map(async (s) => {
+                  const path = `users/${uid}/services/${s.id}`;
+                  try {
+                    await updateDoc(doc(firestore, 'users', uid, 'services', s.id), {
+                      twoFactorEnabled: true,
+                      privacyScore: Math.min(100, s.privacyScore + 12),
+                      lastAudited: today,
+                      updatedAt: serverTimestamp(),
+                    });
+                  } catch (error) {
+                    handleFirestoreError(error, OperationType.UPDATE, path);
+                  }
+                }),
+            ]);
+          }
+        }
+
+        if (res.newAlerts.length > 0) {
+          setAlerts((prev) => [...res.newAlerts, ...prev].slice(0, 60));
+        }
+
+        setLastGmailAutoDiscoveryAt(formatDateTimeFr());
+        if (createdItems.length > 0 || res.newAlerts.length > 0) {
+          pushToast({
+            title: `Auto-pilote Gmail : ${createdItems.length} compte(s), ${res.newAlerts.length} alerte(s)`,
+            severity: res.newAlerts.some((a) => a.severity === 'high') ? 'warning' : 'success',
+          });
+        }
+
+        return {
+          scannedMessages: res.scannedMessages,
+          addedServices: createdItems.length,
+          newAlertsCount: res.newAlerts.length,
+          needsReauth: false,
+        };
+      } finally {
+        setGmailAutoDiscoveryBusy(false);
+      }
+    },
+    [alerts, isCloudConnected, profile.email, pushToast, radioSilence.active, services, setAlerts, user]
+  );
 
   const runGoogleWorkspaceAudit = useCallback(
     async (accessToken: string, email: string) => {
@@ -895,12 +1108,17 @@ export function AuthWorkspaceProvider({ children }: { children: React.ReactNode 
             title: `${connectedCount}/5 services Google connectés`,
             severity: 'success',
           });
+          const gmailConnected = items.some((i) => i.id === 'gmail' && i.status === 'connected');
+          if (gmailConnected && !sessionGmailAutoPilotRanRef.current) {
+            sessionGmailAutoPilotRanRef.current = true;
+            void runGmailAutoDiscovery(accessToken);
+          }
         }
       } finally {
         setAuditingGoogleServices(false);
       }
     },
-    [isCloudConnected, pushToast, setAlerts, user]
+    [isCloudConnected, pushToast, runGmailAutoDiscovery, setAlerts, user]
   );
 
   // Unified 1-click Google sign-in: Firebase Auth + Workspace + IA + Cloud Sync
@@ -1008,6 +1226,8 @@ export function AuthWorkspaceProvider({ children }: { children: React.ReactNode 
     clearGoogleAccessToken();
     clearApiSessionToken();
     setRamTwoFactorSecret(null);
+    setEncryptedTotpBundle(null);
+    sessionGmailAutoPilotRanRef.current = false;
     setGoogleWorkspaceConnected(false);
     setGoogleServices(DEFAULT_GOOGLE_SERVICES);
     if (isFirebaseConfigured && auth) {
@@ -1668,6 +1888,8 @@ export function AuthWorkspaceProvider({ children }: { children: React.ReactNode 
     ) => {
       if (!enabled || !secret) {
         setRamTwoFactorSecret(null);
+    setEncryptedTotpBundle(null);
+    sessionGmailAutoPilotRanRef.current = false;
         setProfile((prev) => ({
           ...prev,
           twoFactorEnabled: false,
@@ -2702,6 +2924,33 @@ export function AuthWorkspaceProvider({ children }: { children: React.ReactNode 
     summary.connectedSourcesCount,
   ]);
 
+  // Automatic encrypted Google Drive backup when enabled, due, and passphrase is unlocked in RAM
+  useEffect(() => {
+    if (
+      !driveBackupConfig.enabled ||
+      !driveBackupDue ||
+      !vaultSessionPassphrase ||
+      driveBackupBusy ||
+      radioSilence.active ||
+      !googleWorkspaceConnected
+    ) {
+      return;
+    }
+    const now = Date.now();
+    if (now - lastAutoDriveBackupTryMsRef.current < 10 * 60_000) return;
+    if (!getGoogleAccessToken()) return;
+    lastAutoDriveBackupTryMsRef.current = now;
+    void runEncryptedDriveBackup(vaultSessionPassphrase);
+  }, [
+    driveBackupBusy,
+    driveBackupConfig.enabled,
+    driveBackupDue,
+    googleWorkspaceConnected,
+    radioSilence.active,
+    runEncryptedDriveBackup,
+    vaultSessionPassphrase,
+  ]);
+
   const value = useMemo<AuthWorkspaceContextValue>(
     () => ({
       user,
@@ -2774,6 +3023,12 @@ export function AuthWorkspaceProvider({ children }: { children: React.ReactNode 
       gdprSyncingReplies,
       sendGdprAutoBatch,
       syncGdprGmailReplies,
+      encryptedTotpBundle,
+      saveEncryptedTotpBundle,
+      gmailAutoDiscoveryBusy,
+      lastGmailAutoDiscoveryAt,
+      overdueGdprCount,
+      runGmailAutoDiscovery,
     }),
     [
       user,
@@ -2846,6 +3101,12 @@ export function AuthWorkspaceProvider({ children }: { children: React.ReactNode 
       gdprSyncingReplies,
       sendGdprAutoBatch,
       syncGdprGmailReplies,
+      encryptedTotpBundle,
+      saveEncryptedTotpBundle,
+      gmailAutoDiscoveryBusy,
+      lastGmailAutoDiscoveryAt,
+      overdueGdprCount,
+      runGmailAutoDiscovery,
     ]
   );
 

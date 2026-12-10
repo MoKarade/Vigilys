@@ -81,6 +81,9 @@ export function ConnectView({ onNavigate }: ConnectViewProps) {
     googleServices,
     googleWorkspaceConnected,
     auditingGoogleServices,
+    gmailAutoDiscoveryBusy,
+    lastGmailAutoDiscoveryAt,
+    runGmailAutoDiscovery,
     isCloudConnected,
     syncingCloud,
     signInWithGoogle,
@@ -381,18 +384,38 @@ export function ConnectView({ onNavigate }: ConnectViewProps) {
           )}
 
           {googleWorkspaceConnected && (
-            <button
-              type="button"
-              onClick={() => void syncGoogleWorkspaceServices()}
-              disabled={auditingGoogleServices}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-full text-xs font-medium border border-[var(--border-strong)] text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] transition-colors cursor-pointer whitespace-nowrap"
-            >
-              <RefreshCw
-                className={`w-3.5 h-3.5 ${auditingGoogleServices ? 'animate-spin' : ''}`}
-                aria-hidden="true"
-              />
-              <span>Synchroniser Google</span>
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => void runGmailAutoDiscovery()}
+                disabled={gmailAutoDiscoveryBusy}
+                title={
+                  lastGmailAutoDiscoveryAt
+                    ? `Dernier auto-pilote Gmail : ${lastGmailAutoDiscoveryAt}`
+                    : 'Découvrir comptes et alertes depuis Gmail'
+                }
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-full text-xs font-medium border border-[var(--border-strong)] text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] transition-colors cursor-pointer whitespace-nowrap disabled:opacity-50"
+              >
+                <Mail
+                  className={`w-3.5 h-3.5 text-[var(--accent)] ${gmailAutoDiscoveryBusy ? 'animate-pulse' : ''}`}
+                  aria-hidden="true"
+                />
+                <span>{gmailAutoDiscoveryBusy ? 'Auto-pilote…' : 'Auto-pilote Gmail'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => void syncGoogleWorkspaceServices()}
+                disabled={auditingGoogleServices}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-full text-xs font-medium border border-[var(--border-strong)] text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <RefreshCw
+                  className={`w-3.5 h-3.5 ${auditingGoogleServices ? 'animate-spin' : ''}`}
+                  aria-hidden="true"
+                />
+                <span>Synchroniser Google</span>
+              </button>
+            </>
           )}
 
           <button

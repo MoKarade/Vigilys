@@ -1,23 +1,31 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
   BookOpen,
   Compass,
+  Download,
   Leaf,
   Lock,
   LogOut,
   Moon,
+  Search,
   Shield,
   Sliders,
   Sun,
   WifiOff,
   X,
 } from 'lucide-react';
-import type { NavSection } from '../types/security';
+import type { NavSection, ToolTab } from '../types/security';
 import { useSecurity } from '../context/SecurityContext';
 import { AppLockOverlay } from './AppLockOverlay';
 import { GoogleSignInButton } from './GoogleSignInButton';
+import { QuickSearchModal } from './QuickSearchModal';
+
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+}
 
 interface NavItem {
   id: NavSection;
@@ -34,7 +42,7 @@ const NAV_ITEMS: NavItem[] = [
 
 interface LayoutProps {
   activeSection: NavSection;
-  onNavigate: (section: NavSection) => void;
+  onNavigate: (section: NavSection, tool?: ToolTab) => void;
   onOpenTutorial?: () => void;
   children: React.ReactNode;
 }
@@ -71,6 +79,38 @@ export function Layout({
     .trim()
     .slice(0, 1)
     .toUpperCase();
+
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setSearchOpen((prev) => !prev);
+      }
+    };
+    const onBeforeInstall = (e: Event) => {
+      e.preventDefault();
+      setInstallPrompt(e as BeforeInstallPromptEvent);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('beforeinstallprompt', onBeforeInstall);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('beforeinstallprompt', onBeforeInstall);
+    };
+  }, []);
+
+  const handleInstallPwa = async () => {
+    if (!installPrompt) return;
+    try {
+      await installPrompt.prompt();
+      await installPrompt.userChoice;
+    } finally {
+      setInstallPrompt(null);
+    }
+  };
 
   return (
     <div className="min-h-screen flex flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)]">
@@ -149,6 +189,29 @@ export function Layout({
                 <WifiOff className="w-4 h-4 shrink-0" aria-hidden="true" />
               </button>
             )}
+
+            {installPrompt && (
+              <button
+                type="button"
+                onClick={() => void handleInstallPwa()}
+                aria-label="Installer l'application"
+                title="Installer Vigilys sur cet appareil"
+                className="h-9 px-2.5 sm:px-3 rounded-full inline-flex items-center gap-1.5 text-xs font-medium border border-[var(--border-strong)] text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <Download className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" aria-hidden="true" />
+                <span className="hidden sm:inline">Installer</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setSearchOpen(true)}
+              aria-label="Rechercher (Ctrl+K)"
+              title="Rechercher (Ctrl+K)"
+              className="w-9 h-9 rounded-full inline-flex items-center justify-center text-[var(--text-muted)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] transition-colors cursor-pointer shrink-0"
+            >
+              <Search className="w-4 h-4" aria-hidden="true" />
+            </button>
 
             {onOpenTutorial && (
               <button
@@ -388,6 +451,11 @@ export function Layout({
         </div>
       )}
       <AppLockOverlay />
+      <QuickSearchModal
+        open={searchOpen}
+        onClose={() => setSearchOpen(false)}
+        onNavigate={onNavigate}
+      />
     </div>
   );
 }

@@ -19,6 +19,7 @@ import { formatRelativeNextScanFr } from '../../utils/monitoring';
 import { filterRealScoreHistory } from '../../utils/security';
 import { CrisisResponseModal } from '../CrisisResponseModal';
 import { ProactiveIpDnsWidget } from '../ProactiveIpDnsWidget';
+import { SentinelDomainsPanel } from '../SentinelDomainsPanel';
 import { getScoreTextClass, VisualRing } from '../VisualRing';
 
 const ScoreHistoryChart = lazy(() =>
@@ -551,6 +552,12 @@ export function DashboardView({ onNavigate, onOpenTutorial }: DashboardViewProps
       <ProactiveIpDnsWidget
         onOpenNetwork={() => onNavigate('tools', 'network')}
         onStatusSync={handleIpDnsSync}
+      />
+
+      {/* 3b. 24/7 Sentinel Domains Panel */}
+      <SentinelDomainsPanel
+        compact
+        onOpenFull={() => onNavigate('tools', 'network')}
       />
 
       {/* 4. Lazy-Loaded Score History Chart (loads Recharts only when history exists) */}

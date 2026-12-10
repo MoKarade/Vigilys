@@ -22,10 +22,11 @@ import {
 } from '../utils/networkLeak';
 import { safeApiFetchJson } from '../utils/safeApi';
 import { HomeVpnBuilder } from './HomeVpnBuilder';
+import { SentinelDomainsPanel } from './SentinelDomainsPanel';
 import { VisualRing } from './VisualRing';
 import { WifiIotTool } from './WifiIotTool';
 
-type NetworkSubSection = 'leak' | 'vpn' | 'dns' | 'wifi';
+type NetworkSubSection = 'leak' | 'sites' | 'vpn' | 'dns' | 'wifi';
 
 export function NetworkAuditTool() {
   const [sub, setSub] = useState<NetworkSubSection>('leak');
@@ -164,6 +165,7 @@ export function NetworkAuditTool() {
         {(
           [
             { id: 'leak', label: 'IP, WebRTC & DoH', shortLabel: 'IP & WebRTC', icon: Radar },
+            { id: 'sites', label: 'Mes sites (24/7)', shortLabel: 'Mes sites', icon: ShieldCheck },
             { id: 'vpn', label: 'VPN Maison', shortLabel: 'VPN', icon: Lock },
             { id: 'dns', label: 'Sécurité domaine', shortLabel: 'Domaine', icon: Globe },
             { id: 'wifi', label: 'Hygiène Wi-Fi & IoT', shortLabel: 'Wi-Fi', icon: Wifi },
@@ -363,6 +365,9 @@ export function NetworkAuditTool() {
           )}
         </section>
       )}
+
+      {/* 1b. 24/7 Sentinel Sites */}
+      {sub === 'sites' && <SentinelDomainsPanel />}
 
       {/* 2. Self-Hosted Home VPN (WireGuard) */}
       {sub === 'vpn' && <HomeVpnBuilder />}

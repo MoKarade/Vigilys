@@ -55,7 +55,9 @@ export function PrivacyTool({ onSelectTool }: PrivacyToolProps) {
   const {
     profile,
     brokers,
+    alerts,
     socialAudits,
+    overdueGdprCount,
     isCloudConnected,
     googleWorkspaceConnected,
     signInWithGoogle,
@@ -177,10 +179,25 @@ export function PrivacyTool({ onSelectTool }: PrivacyToolProps) {
     if (activeCount === 0) {
       void enableAllExtensionRules();
     }
+    const breachedDomains = Array.from(
+      new Set(
+        alerts
+          .filter((a) => a.category === 'breach' && a.status === 'active')
+          .map((a) => {
+            const id = a.identifier.trim().toLowerCase();
+            return id.includes('@') ? id.split('@').pop() || '' : id;
+          })
+          .filter((d) => d.includes('.'))
+      )
+    ).slice(0, 30);
     const bundle = buildChromeAdblockExtensionBundle(
       effectiveRules,
       profile.extensionBlocklist,
-      profile.extensionAllowlist
+      profile.extensionAllowlist,
+      {
+        breachedDomains,
+        appUrl: window.location.origin,
+      }
     );
     setLastBuiltRulesCount(bundle.totalRulesCount);
     const blob = new Blob([new Uint8Array(bundle.zipBytes)], { type: 'application/zip' });
@@ -565,6 +582,12 @@ export function PrivacyTool({ onSelectTool }: PrivacyToolProps) {
                     Courtiers RGPD ({removedBrokerCount}/{brokers.length}{' '}
                     {removedBrokerCount > 1 ? 'effacés' : 'effacé'})
                   </h2>
+                  {overdueGdprCount > 0 && (
+                    <span className="inline-flex items-center gap-1 mt-1 px-2.5 py-0.5 rounded-full text-[11px] font-mono bg-[#B45309]/12 text-[#8F5A0C] dark:bg-[#E8A849]/15 dark:text-[#E8A849]">
+                      {overdueGdprCount} relance{overdueGdprCount > 1 ? 's' : ''} J+30 due
+                      {overdueGdprCount > 1 ? 's' : ''}
+                    </span>
+                  )}
                   <p className="text-[11px] font-mono text-[var(--text-muted)] mt-0.5">
                     Demandes d’effacement Art. 17 via Gmail (optionnel), mailto: ou lettre .txt.
                   </p>

@@ -223,10 +223,16 @@ export function buildZipArchive(files: ChromeExtensionFile[]): Uint8Array {
 /**
  * Generates the complete, loadable Chrome / Brave / Edge Manifest V3 Anti-Pub Extension.
  */
+export interface ChromeExtensionOptions {
+  breachedDomains?: string[];
+  appUrl?: string;
+}
+
 export function buildChromeAdblockExtensionBundle(
   rules: ExtensionRules,
   customBlocklist: string[] = [],
-  customAllowlist: string[] = []
+  customAllowlist: string[] = [],
+  options: ChromeExtensionOptions = {}
 ): ChromeExtensionBundle {
   const allowSet = new Set(customAllowlist.map(normalizeDomain).filter(Boolean));
   const dnrRules: Array<Record<string, unknown>> = [];
@@ -317,7 +323,7 @@ export function buildChromeAdblockExtensionBundle(
     version: '2.0.0',
     description:
       'Bloqueur natif Manifest V3 généré par Vigilys : bloque publicités, traceurs, pixels sociaux, cryptomineurs et scripts d’empreinte sans aucune télémétrie.',
-    permissions: ['declarativeNetRequest', 'declarativeNetRequestFeedback', 'storage', 'activeTab'],
+    permissions: ['declarativeNetRequest', 'declarativeNetRequestFeedback', 'storage', 'activeTab', 'tabs'],
     host_permissions: ['<all_urls>'],
     background: {
       service_worker: 'background.js',
@@ -366,26 +372,82 @@ ins.adsbygoogle,
 }
 `;
 
-  const backgroundJs = `// Vigilys MV3 Anti-Pub Service Worker
+  const breachedSet = Array.from(
+    new Set((options.breachedDomains || []).map(normalizeDomain).filter(Boolean))
+  ).slice(0, 60);
+  const safeAppUrl =
+    typeof options.appUrl === 'string' && /^https?:\/\//i.test(options.appUrl)
+      ? options.appUrl
+      : 'https://securite.hubperso.com';
+
+  const backgroundJs = `// Vigilys MV3 Anti-Pub + Phishing & Breach Guard Service Worker
+const VIGILYS_BREACHED_DOMAINS = ${JSON.stringify(breachedSet)};
+const VIGILYS_APP_URL = ${JSON.stringify(safeAppUrl)};
+
 chrome.runtime.onInstalled.addListener(() => {
   chrome.action.setBadgeBackgroundColor({ color: '#38C693' });
   chrome.action.setBadgeText({ text: 'ON' });
+  chrome.storage.local.set({ vigilysBreachedDomains: VIGILYS_BREACHED_DOMAINS, vigilysAppUrl: VIGILYS_APP_URL });
 });
 
-async function refreshTabBadge(tabId) {
+function inspectTabUrl(rawUrl) {
+  if (!rawUrl || !/^https?:/i.test(rawUrl)) return { level: 'safe', reason: '' };
   try {
+    const parsed = new URL(rawUrl);
+    const host = parsed.hostname.toLowerCase().replace(/^www\\./, '');
+    if (parsed.username || parsed.password) {
+      return { level: 'danger', reason: 'URL suspecte avec identifiant @ dissimulé' };
+    }
+    if (host.includes('xn--')) {
+      return { level: 'danger', reason: 'Domaine internationalisé (risque homographe IDN)' };
+    }
+    if (/^\\d{1,3}(\\.\\d{1,3}){3}$/.test(host)) {
+      return { level: 'warn', reason: 'Navigation directe vers une adresse IP brute' };
+    }
+    if (VIGILYS_BREACHED_DOMAINS.some((b) => host === b || host.endsWith('.' + b))) {
+      return { level: 'warn', reason: 'Domaine signalé dans vos alertes de fuites Vigilys' };
+    }
+    if (parsed.protocol === 'http:' && !host.endsWith('.local') && host !== 'localhost') {
+      return { level: 'warn', reason: 'Connexion HTTP non chiffrée' };
+    }
+    return { level: 'safe', reason: '' };
+  } catch {
+    return { level: 'safe', reason: '' };
+  }
+}
+
+async function refreshTabBadge(tabId, tabUrl) {
+  try {
+    let urlToCheck = tabUrl;
+    if (!urlToCheck) {
+      const tab = await chrome.tabs.get(tabId);
+      urlToCheck = tab?.url || '';
+    }
+    const verdict = inspectTabUrl(urlToCheck);
+    await chrome.storage.local.set({ ['tabVerdict_' + tabId]: verdict });
+    if (verdict.level === 'danger') {
+      chrome.action.setBadgeBackgroundColor({ tabId, color: '#E05A47' });
+      chrome.action.setBadgeText({ tabId, text: '!' });
+      return;
+    }
+    if (verdict.level === 'warn') {
+      chrome.action.setBadgeBackgroundColor({ tabId, color: '#E8A849' });
+      chrome.action.setBadgeText({ tabId, text: '!' });
+      return;
+    }
     if (!chrome.declarativeNetRequest.getMatchedRules) return;
     const res = await chrome.declarativeNetRequest.getMatchedRules({ tabId });
     const count = res?.rulesMatchedInfo?.length || 0;
+    chrome.action.setBadgeBackgroundColor({ tabId, color: '#38C693' });
     chrome.action.setBadgeText({ tabId, text: count > 0 ? String(count) : 'ON' });
   } catch {
     // ignore permission boundaries on chrome:// tabs
   }
 }
 
-chrome.tabs.onUpdated.addListener((tabId, info) => {
-  if (info.status === 'complete') {
-    void refreshTabBadge(tabId);
+chrome.tabs.onUpdated.addListener((tabId, info, tab) => {
+  if (info.status === 'complete' || info.url) {
+    void refreshTabBadge(tabId, info.url || tab?.url);
   }
 });
 
@@ -420,9 +482,13 @@ chrome.tabs.onActivated.addListener(({ tabId }) => {
     <div class="sub">Pubs & traqueurs bloqués sur cet onglet</div>
   </div>
   <div class="card">
-    <div class="sub">${dnrRules.length} règles réseau natives actives · 0 télémétrie</div>
+    <div class="sub" id="siteVerdict">Analyse de l’onglet…</div>
+  </div>
+  <div class="card">
+    <div class="sub">${dnrRules.length} règles réseau actives · ${breachedSet.length} domaine(s) surveillé(s)</div>
   </div>
   <button id="toggleBtn">Mettre en pause</button>
+  <a href="${safeAppUrl}" target="_blank" rel="noopener noreferrer" style="display:block;text-align:center;margin-top:8px;font-size:11px;color:#38C693;text-decoration:none">Ouvrir mon espace Vigilys →</a>
   <script src="popup.js"></script>
 </body>
 </html>
@@ -430,6 +496,7 @@ chrome.tabs.onActivated.addListener(({ tabId }) => {
 
   const popupJs = `const countEl = document.getElementById('count');
 const statusEl = document.getElementById('status');
+const verdictEl = document.getElementById('siteVerdict');
 const btn = document.getElementById('toggleBtn');
 
 async function loadState() {
@@ -441,12 +508,28 @@ async function loadState() {
   btn.className = active ? '' : 'paused';
 
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  if (tab && tab.id && chrome.declarativeNetRequest.getMatchedRules) {
-    try {
-      const res = await chrome.declarativeNetRequest.getMatchedRules({ tabId: tab.id });
-      countEl.textContent = String(res?.rulesMatchedInfo?.length || 0);
-    } catch {
-      countEl.textContent = '0';
+  if (tab && tab.id) {
+    const stored = await chrome.storage.local.get('tabVerdict_' + tab.id);
+    const v = stored['tabVerdict_' + tab.id];
+    if (verdictEl) {
+      if (v && v.level === 'danger') {
+        verdictEl.textContent = 'Alerte : ' + v.reason;
+        verdictEl.style.color = '#E05A47';
+      } else if (v && v.level === 'warn') {
+        verdictEl.textContent = 'Vigilance : ' + v.reason;
+        verdictEl.style.color = '#E8A849';
+      } else {
+        verdictEl.textContent = 'Site sain (aucun signal suspect détecté)';
+        verdictEl.style.color = '#38C693';
+      }
+    }
+    if (chrome.declarativeNetRequest.getMatchedRules) {
+      try {
+        const res = await chrome.declarativeNetRequest.getMatchedRules({ tabId: tab.id });
+        countEl.textContent = String(res?.rulesMatchedInfo?.length || 0);
+      } catch {
+        countEl.textContent = '0';
+      }
     }
   }
 }
