@@ -59,4 +59,24 @@ test('isSameOriginRequest allows matching host and blocks cross-origin requests'
   assert.equal(isSameOriginRequest('https://evil-agent.example', 'localhost:3000'), false);
   assert.equal(isSameOriginRequest('not-a-valid-url', 'localhost:3000'), false);
   assert.equal(isSameOriginRequest(undefined, 'localhost:3000'), true);
+  assert.equal(isSameOriginRequest(undefined, 'localhost:3000', 'same-origin'), true);
+  assert.equal(isSameOriginRequest(undefined, 'localhost:3000', 'cross-site'), false);
+  assert.equal(isSameOriginRequest(undefined, 'localhost:3000', 'same-site'), false);
+  assert.equal(isSameOriginRequest(undefined, 'localhost:3000', 'none'), false);
+  assert.equal(isSameOriginRequest('http://localhost:3000', 'localhost:3000', 'cross-site'), false);
+});
+
+test('sanitizeAgainstPromptInjection collapses whitespace before maxLen and strips invisible fillers', () => {
+  const raw = '   \n\t  hello\u00AD\u180E\u2800\u3164   world   ';
+  assert.equal(sanitizeAgainstPromptInjection(raw, 11), 'hello world');
+  assert.equal(sanitizeAgainstPromptInjection('   abc   def', 7), 'abc def');
+  assert.equal(sanitizeAgainstPromptInjection('a\u2800b\u3164c\u00ADd\u180Ee', 10), 'abcde');
+  assert.equal(sanitizeAgainstPromptInjection('hello', 0), '');
+  assert.equal(sanitizeAgainstPromptInjection(null, 20), '');
+});
+
+test('wrapUntrustedPromptData handles undefined payload without throwing', () => {
+  const wrapped = wrapUntrustedPromptData(undefined);
+  assert.match(wrapped.boundary, /^UNTRUSTED_DATA_[0-9a-f]{16}$/);
+  assert.equal(wrapped.block, `<${wrapped.boundary}>\nnull\n</${wrapped.boundary}>`);
 });

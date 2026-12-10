@@ -1,17 +1,30 @@
 /**
  * Hardened client API helper:
- * - Obtains & caches an in-memory ephemeral HMAC-signed session proof (/api/security/session-token)
+ * - Obtains & caches an in-memory ephemeral HMAC-signed session proof (/api/security/session-token),
+ *   deduplicating concurrent token requests
+ * - Optionally attaches Firebase ID Token via registerAuthTokenProvider()
  * - Always attaches X-Vigilys-Client & X-Vigilys-Session headers (blocks unauthorized agent/CSRF requests)
+ * - Enforces AbortController request timeouts (default 12000ms)
  * - Safely reads text & parses JSON so HTML error pages NEVER cause `Unexpected token '<', "<!doctype "...`
  */
 
+const DEFAULT_TIMEOUT_MS = 12_000;
+const SESSION_TOKEN_TIMEOUT_MS = 8_000;
+
+export type AuthTokenProvider = () => Promise<string | null>;
+
 let cachedSessionToken: string | null = null;
 let cachedSessionExpiry = 0;
+let inFlightSessionPromise: Promise<string | null> | null = null;
+let authTokenProvider: AuthTokenProvider | null = null;
 
-async function ensureSessionToken(forceRefresh = false): Promise<string | null> {
-  if (!forceRefresh && cachedSessionToken && Date.now() < cachedSessionExpiry - 30_000) {
-    return cachedSessionToken;
-  }
+export function registerAuthTokenProvider(fn: AuthTokenProvider | null): void {
+  authTokenProvider = fn;
+}
+
+async function fetchNewSessionToken(): Promise<string | null> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), SESSION_TOKEN_TIMEOUT_MS);
   try {
     const res = await fetch('/api/security/session-token', {
       method: 'GET',
@@ -20,6 +33,7 @@ async function ensureSessionToken(forceRefresh = false): Promise<string | null> 
         Accept: 'application/json',
       },
       cache: 'no-store',
+      signal: controller.signal,
     });
     const text = await res.text();
     if (!res.ok) return null;
@@ -32,12 +46,34 @@ async function ensureSessionToken(forceRefresh = false): Promise<string | null> 
     return null;
   } catch {
     return null;
+  } finally {
+    clearTimeout(timer);
   }
+}
+
+async function ensureSessionToken(forceRefresh = false): Promise<string | null> {
+  if (forceRefresh) {
+    cachedSessionToken = null;
+    cachedSessionExpiry = 0;
+  } else if (cachedSessionToken && Date.now() < cachedSessionExpiry - 30_000) {
+    return cachedSessionToken;
+  } else if (inFlightSessionPromise) {
+    return inFlightSessionPromise;
+  }
+
+  const promise = fetchNewSessionToken().finally(() => {
+    if (inFlightSessionPromise === promise) {
+      inFlightSessionPromise = null;
+    }
+  });
+  inFlightSessionPromise = promise;
+  return promise;
 }
 
 export function clearApiSessionToken(): void {
   cachedSessionToken = null;
   cachedSessionExpiry = 0;
+  inFlightSessionPromise = null;
 }
 
 export interface SafeApiResult<T> {
@@ -53,10 +89,15 @@ export async function safeApiFetchJson<T>(
     method?: 'GET' | 'POST';
     body?: unknown;
     requireSession?: boolean;
+    timeoutMs?: number;
   } = {}
 ): Promise<SafeApiResult<T>> {
   const method = options.method || 'GET';
   const requireSession = options.requireSession ?? method === 'POST';
+  const timeoutMs =
+    typeof options.timeoutMs === 'number' && options.timeoutMs > 0
+      ? options.timeoutMs
+      : DEFAULT_TIMEOUT_MS;
 
   const attempt = async (forceRefreshToken: boolean): Promise<SafeApiResult<T>> => {
     const headers: Record<string, string> = {
@@ -72,13 +113,26 @@ export async function safeApiFetchJson<T>(
         headers['X-Vigilys-Session'] = token;
       }
     }
+    if (authTokenProvider) {
+      try {
+        const bearer = await authTokenProvider();
+        if (bearer) {
+          headers['Authorization'] = `Bearer ${bearer}`;
+        }
+      } catch {
+        // Proceed without Bearer token; server handles 401 on auth-protected routes
+      }
+    }
 
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
       const res = await fetch(path, {
         method,
         headers,
         body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
         cache: 'no-store',
+        signal: controller.signal,
       });
       const text = await res.text();
       let parsed: Record<string, unknown> | null = null;
@@ -114,11 +168,18 @@ export async function safeApiFetchJson<T>(
         data: parsed as T,
       };
     } catch (err) {
+      const isAbort = err instanceof Error && err.name === 'AbortError';
       return {
         ok: false,
-        status: 0,
-        error: err instanceof Error ? err.message : 'Erreur réseau lors de la connexion au serveur.',
+        status: isAbort ? 408 : 0,
+        error: isAbort
+          ? 'Délai d’attente dépassé lors de la connexion au serveur.'
+          : err instanceof Error
+            ? err.message
+            : 'Erreur réseau lors de la connexion au serveur.',
       };
+    } finally {
+      clearTimeout(timer);
     }
   };
 

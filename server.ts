@@ -1,10 +1,15 @@
 import 'dotenv/config';
 import crypto from 'node:crypto';
+import type dnsTypes from 'node:dns';
 import dns from 'node:dns/promises';
+import fs from 'node:fs';
+import https from 'node:https';
+import type net from 'node:net';
 import express from 'express';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { GoogleGenAI } from '@google/genai';
+import { createRemoteJWKSet, jwtVerify } from 'jose';
 import {
   extractDarkWebJsonFromOutput,
   PHISHING_VECTOR_LABELS_FR,
@@ -29,8 +34,48 @@ import {
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const PORT = Number(process.env.PORT || 3000);
 const IS_PROD = process.env.NODE_ENV === 'production';
+const PORT = Number(process.env.PORT || (IS_PROD ? 8080 : 3000));
+
+const FIREBASE_JWKS = createRemoteJWKSet(
+  new URL(
+    'https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com'
+  )
+);
+
+let cachedDevFirebaseProjectId: string | null | undefined;
+
+function getFirebaseProjectId(): string | null {
+  const fromEnv = (
+    process.env.FIREBASE_PROJECT_ID ||
+    process.env.VITE_FIREBASE_PROJECT_ID ||
+    ''
+  ).trim();
+  if (fromEnv) return fromEnv;
+
+  if (cachedDevFirebaseProjectId !== undefined) {
+    return cachedDevFirebaseProjectId;
+  }
+  try {
+    const configPath = path.resolve(__dirname, 'firebase-applet-config.json');
+    if (fs.existsSync(configPath)) {
+      const raw = fs.readFileSync(configPath, 'utf8');
+      const parsed = JSON.parse(raw) as { projectId?: unknown };
+      if (typeof parsed.projectId === 'string' && parsed.projectId.trim()) {
+        cachedDevFirebaseProjectId = parsed.projectId.trim();
+        return cachedDevFirebaseProjectId;
+      }
+    }
+  } catch {
+    // Ignore missing or unreadable local Firebase config
+  }
+  cachedDevFirebaseProjectId = null;
+  return null;
+}
+
+interface AuthenticatedRequest extends express.Request {
+  firebaseUid?: string;
+}
 
 // ============================================================================
 // Server-Side Gemini Clients (API key strictly stays on server)
@@ -44,11 +89,6 @@ function createDecisionsClient(): GoogleGenAI {
   return new GoogleGenAI({
     apiKey,
     apiVersion: 'v1beta',
-    httpOptions: {
-      headers: {
-        'User-Agent': 'aistudio-build',
-      },
-    },
   });
 }
 
@@ -60,11 +100,6 @@ function createInteractionsClient(): GoogleGenAI {
   return new GoogleGenAI({
     apiKey,
     apiVersion: 'v1beta',
-    httpOptions: {
-      headers: {
-        'User-Agent': 'aistudio-build',
-      },
-    },
   });
 }
 
@@ -95,6 +130,68 @@ function createRateLimiter(bucketName: string, maxRequests: number, windowMs: nu
     }
     next();
   };
+}
+
+function createUidQuotaLimiter(bucketName: string, maxRequests: number, windowMs: number) {
+  return (req: express.Request, res: express.Response, next: express.NextFunction) => {
+    const uid = (req as AuthenticatedRequest).firebaseUid || getClientIp(req);
+    const key = `${bucketName}:${uid}`;
+    const now = Date.now();
+    const recent = (rateBuckets.get(key) || []).filter((t) => now - t < windowMs);
+    if (recent.length >= maxRequests) {
+      res.status(429).json({
+        error: 'Quota d’analyses dépassé pour ce compte. Réessayez plus tard.',
+      });
+      return;
+    }
+    recent.push(now);
+    rateBuckets.set(key, recent);
+    if (rateBuckets.size > 4000) {
+      const oldest = rateBuckets.keys().next().value;
+      if (oldest) rateBuckets.delete(oldest);
+    }
+    next();
+  };
+}
+
+async function requireVerifiedFirebaseUser(
+  req: express.Request,
+  res: express.Response,
+  next: express.NextFunction
+) {
+  const projectId = getFirebaseProjectId();
+  if (!projectId) {
+    res.status(503).json({
+      error: 'Authentification Firebase non configurée sur le serveur (FIREBASE_PROJECT_ID manquant).',
+    });
+    return;
+  }
+
+  const authHeader = String(req.headers.authorization || '');
+  const match = /^Bearer\s+(.+)$/i.exec(authHeader.trim());
+  const idToken = match?.[1]?.trim();
+  if (!idToken) {
+    res.status(401).json({ error: 'Authentification requise (jeton Bearer manquant).' });
+    return;
+  }
+
+  try {
+    const { payload } = await jwtVerify(idToken, FIREBASE_JWKS, {
+      issuer: `https://securetoken.google.com/${projectId}`,
+      audience: projectId,
+    });
+    const uid = typeof payload.sub === 'string' ? payload.sub.trim() : '';
+    if (!uid || payload.email_verified !== true) {
+      res.status(401).json({
+        error: 'Compte authentifié avec adresse e-mail vérifiée requis.',
+      });
+      return;
+    }
+    (req as AuthenticatedRequest).firebaseUid = uid;
+    next();
+  } catch {
+    res.status(401).json({ error: 'Jeton d’authentification invalide ou expiré.' });
+  }
 }
 
 function getClientIp(req: express.Request): string {
@@ -128,21 +225,21 @@ function extractGeminiErrorPayload(err: unknown): { status: number; message: str
     return {
       status: 503,
       message:
-        'Clé API Gemini absente sur le serveur. Configurez votre clé API dans Settings > Secrets.',
+        'Clé API Gemini absente sur le serveur. Configurez la variable d’environnement GEMINI_API_KEY sur le serveur.',
     };
   }
   if (/PERMISSION_DENIED|API_KEY_INVALID|403/i.test(rawMessage)) {
     return {
       status: 403,
       message:
-        'Accès Gemini refusé. Vérifiez votre clé API payante dans Settings > Secrets.',
+        'Accès Gemini refusé. Vérifiez la configuration de la clé API serveur (GEMINI_API_KEY).',
     };
   }
   if (/RESOURCE_EXHAUSTED|429/i.test(rawMessage)) {
     return {
       status: 429,
       message:
-        'Quota Gemini dépassé ou modèle réservé à une clé API avec facturation activée (Settings > Secrets).',
+        'Quota Gemini dépassé ou modèle réservé à une clé API avec facturation activée.',
     };
   }
   return {
@@ -251,8 +348,12 @@ const app = express();
 app.disable('x-powered-by');
 app.set('trust proxy', 1);
 
+const CSP_HEADER =
+  "default-src 'self'; script-src 'self' 'unsafe-inline' https://apis.google.com https://accounts.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https://lh3.googleusercontent.com https://*.googleusercontent.com; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://api.pwnedpasswords.com https://cloudflare-dns.com https://dns.google; frame-src 'self' https://*.firebaseapp.com https://accounts.google.com; object-src 'none'; base-uri 'self'; form-action 'self';";
+
 // Global Defense-in-Depth Security Headers (iframe-safe: no X-Frame-Options)
 app.use((_req, res, next) => {
+  res.setHeader('Content-Security-Policy', CSP_HEADER);
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'no-referrer');
   res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=()');
@@ -277,6 +378,8 @@ app.use(express.json({ limit: '64kb' }));
 
 const apiLimiter = createRateLimiter('api', 45, 60_000);
 const deepResearchLimiter = createRateLimiter('deep-research', 6, 10 * 60_000);
+const deepResearchUidQuota = createUidQuotaLimiter('uid-deep-research', 3, 24 * 60 * 60_000);
+const aiDecisionUidQuota = createUidQuotaLimiter('uid-ai-decision', 30, 60 * 60_000);
 app.use('/api/', apiLimiter);
 
 // Anti-AI-Agent / Anti-CSRF / Signed Ephemeral Session Proof Gate
@@ -296,7 +399,9 @@ function requireHardenedWebSession(
     return;
   }
   const host = String(req.headers['x-forwarded-host'] || req.headers.host || '');
-  if (!isSameOriginRequest(req.headers.origin, host)) {
+  const secFetchSite =
+    typeof req.headers['sec-fetch-site'] === 'string' ? req.headers['sec-fetch-site'] : undefined;
+  if (!isSameOriginRequest(req.headers.origin, host, secFetchSite)) {
     res.status(403).json({ error: 'Origine cross-site bloquée.' });
     return;
   }
@@ -314,10 +419,12 @@ app.get('/api/security/session-token', (req, res) => {
   const ua = String(req.headers['user-agent'] || '');
   const clientHeader = String(req.headers['x-vigilys-client'] || '');
   const host = String(req.headers['x-forwarded-host'] || req.headers.host || '');
+  const secFetchSite =
+    typeof req.headers['sec-fetch-site'] === 'string' ? req.headers['sec-fetch-site'] : undefined;
   if (
     clientHeader !== 'web-ui-v2' ||
     isSuspiciousAutomatedAgentUa(ua) ||
-    !isSameOriginRequest(req.headers.origin, host)
+    !isSameOriginRequest(req.headers.origin, host, secFetchSite)
   ) {
     res.status(403).json({ error: 'Accès refusé.' });
     return;
@@ -327,10 +434,10 @@ app.get('/api/security/session-token', (req, res) => {
   res.status(200).json({ token, expiresAt });
 });
 
-// Track emails & caller fingerprint per interactionId in memory (bounded map)
+// Track emails & caller fingerprint/UID per interactionId in memory (bounded map)
 const researchContextMap = new Map<
   string,
-  { emails: string[]; startedAtIso: string; ownerFingerprint: string }
+  { emails: string[]; startedAtIso: string; ownerFingerprint: string; ownerUid?: string }
 >();
 
 function computeCallerFingerprint(req: express.Request): string {
@@ -342,7 +449,13 @@ function computeCallerFingerprint(req: express.Request): string {
 // ----------------------------------------------------------------------------
 // 1. POST /api/darkweb/deep-research (Gemini Deep Research Agent — v1beta Interactions API)
 // ----------------------------------------------------------------------------
-app.post('/api/darkweb/deep-research', requireHardenedWebSession, deepResearchLimiter, async (req, res) => {
+app.post(
+  '/api/darkweb/deep-research',
+  requireHardenedWebSession,
+  requireVerifiedFirebaseUser,
+  deepResearchLimiter,
+  deepResearchUidQuota,
+  async (req, res) => {
   try {
     const emails = sanitizeStringArray(req.body?.emails, 8, 160);
     const services = sanitizeStringArray(req.body?.services, 12, 80);
@@ -416,11 +529,17 @@ Règles strictes d'intégrité :
 
     const startedAtIso = new Date().toISOString();
     const ownerFingerprint = computeCallerFingerprint(req);
+    const ownerUid = (req as AuthenticatedRequest).firebaseUid;
     if (researchContextMap.size > 100) {
       const oldestKey = researchContextMap.keys().next().value;
       if (oldestKey) researchContextMap.delete(oldestKey);
     }
-    researchContextMap.set(interaction.id, { emails, startedAtIso, ownerFingerprint });
+    researchContextMap.set(interaction.id, {
+      emails,
+      startedAtIso,
+      ownerFingerprint,
+      ownerUid,
+    });
 
     res.status(202).json({
       interactionId: interaction.id,
@@ -438,7 +557,11 @@ Règles strictes d'intégrité :
 // 2. GET /api/darkweb/deep-research/:id (Poll live steps & cited timeline)
 // Protected by hardened session proof + strict caller ownership verification
 // ----------------------------------------------------------------------------
-app.get('/api/darkweb/deep-research/:id', requireHardenedWebSession, async (req, res) => {
+app.get(
+  '/api/darkweb/deep-research/:id',
+  requireHardenedWebSession,
+  requireVerifiedFirebaseUser,
+  async (req, res) => {
   try {
     const id = sanitizeBoundedString(req.params.id, 160);
     if (!id || !/^[A-Za-z0-9._:-]{4,160}$/.test(id)) {
@@ -448,7 +571,11 @@ app.get('/api/darkweb/deep-research/:id', requireHardenedWebSession, async (req,
 
     const meta = researchContextMap.get(id);
     const callerFingerprint = computeCallerFingerprint(req);
-    if (!meta || meta.ownerFingerprint !== callerFingerprint) {
+    const callerUid = (req as AuthenticatedRequest).firebaseUid;
+    const uidMismatch =
+      Boolean(callerUid && meta?.ownerUid && meta.ownerUid !== callerUid) ||
+      Boolean(callerUid && meta && !meta.ownerUid);
+    if (!meta || meta.ownerFingerprint !== callerFingerprint || uidMismatch) {
       res.status(404).json({ error: 'Session de recherche introuvable ou expirée.' });
       return;
     }
@@ -525,7 +652,12 @@ const SEVERITY_RUBRIC = [
 
 const SEVERITY_LABELS_FR = ['Bruit', 'Faible', 'Modéré', 'Élevé', 'Critique'];
 
-app.post('/api/security/triage', requireHardenedWebSession, async (req, res) => {
+app.post(
+  '/api/security/triage',
+  requireHardenedWebSession,
+  requireVerifiedFirebaseUser,
+  aiDecisionUidQuota,
+  async (req, res) => {
   try {
     const rawItems = Array.isArray(req.body?.items) ? req.body.items.slice(0, 10) : [];
     if (rawItems.length === 0) {
@@ -654,7 +786,12 @@ const PHISHING_RUBRIC = [
 
 const PHISHING_LABELS_FR = ['Sûr', 'Peu risqué', 'Suspect', 'Très probable', 'Dangereux'];
 
-app.post('/api/security/phishing-check', requireHardenedWebSession, async (req, res) => {
+app.post(
+  '/api/security/phishing-check',
+  requireHardenedWebSession,
+  requireVerifiedFirebaseUser,
+  aiDecisionUidQuota,
+  async (req, res) => {
   try {
     const url = sanitizeBoundedString(req.body?.url, 2048);
     const messageText = sanitizeBoundedString(req.body?.messageText, 4000);
@@ -1029,7 +1166,7 @@ app.post('/api/security/site-audit', requireHardenedWebSession, async (req, res)
     }
 
     // Strict DNS resolution & anti-SSRF IP validation BEFORE making any outbound HTTP request
-    let resolvedAddrs: Array<{ address: string }>;
+    let resolvedAddrs: Array<{ address: string; family: number }>;
     try {
       resolvedAddrs = await dns.lookup(hostname, { all: true });
     } catch {
@@ -1047,28 +1184,101 @@ app.post('/api/security/site-audit', requireHardenedWebSession, async (req, res)
       return;
     }
 
-    const targetHttpsUrl = `https://${hostname}${parsed.pathname || '/'}`;
+    const pinnedAddr = resolvedAddrs[0];
+    const pinnedFamily = pinnedAddr.family === 6 ? 6 : 4;
+    const pinnedLookup: net.LookupFunction = (_host, options, cb) => {
+      const callback = typeof options === 'function' ? options : cb;
+      const wantAll = typeof options === 'object' && options !== null && Boolean(options.all);
+      if (wantAll) {
+        (
+          callback as (
+            err: NodeJS.ErrnoException | null,
+            addresses: dnsTypes.LookupAddress[]
+          ) => void
+        )(null, [{ address: pinnedAddr.address, family: pinnedFamily }]);
+      } else {
+        (
+          callback as (
+            err: NodeJS.ErrnoException | null,
+            address: string,
+            family: number
+          ) => void
+        )(null, pinnedAddr.address, pinnedFamily);
+      }
+    };
+
+    const targetPath = parsed.pathname || '/';
+    const targetHttpsUrl = `https://${hostname}${targetPath}`;
     let httpStatus = 0;
     let httpsEnforced = true;
     const responseHeaders: Record<string, string> = {};
 
     try {
-      const resp = await fetch(targetHttpsUrl, {
-        method: 'GET',
-        redirect: 'manual',
-        headers: { 'User-Agent': 'Vigilys-Header-Auditor/2.0' },
-        signal: AbortSignal.timeout(5500),
+      const probeResult = await new Promise<{
+        statusCode: number;
+        headers: Record<string, string>;
+      }>((resolve, reject) => {
+        let settled = false;
+        const finishError = (err: Error) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timeoutTimer);
+          reject(err);
+        };
+
+        const reqOut = https.request(
+          {
+            hostname,
+            port: 443,
+            path: targetPath,
+            method: 'GET',
+            servername: hostname,
+            agent: false,
+            lookup: pinnedLookup,
+            headers: {
+              Host: hostname,
+              'User-Agent': 'Vigilys-Header-Auditor/2.0',
+            },
+          },
+          (resIn) => {
+            if (settled) {
+              resIn.destroy();
+              return;
+            }
+            settled = true;
+            clearTimeout(timeoutTimer);
+            const collected: Record<string, string> = {};
+            for (const [key, value] of Object.entries(resIn.headers)) {
+              if (typeof value === 'string') {
+                collected[key.toLowerCase()] = value;
+              } else if (Array.isArray(value)) {
+                collected[key.toLowerCase()] = value.join(', ');
+              }
+            }
+            const statusCode = resIn.statusCode ?? 0;
+            // Immediately destroy body stream after headers without buffering remote HTML
+            resIn.destroy();
+            resolve({ statusCode, headers: collected });
+          }
+        );
+
+        const timeoutTimer = setTimeout(() => {
+          reqOut.destroy(new Error('ETIMEDOUT'));
+        }, 5500);
+
+        reqOut.setTimeout(5500, () => {
+          reqOut.destroy(new Error('ETIMEDOUT'));
+        });
+
+        reqOut.on('error', (err) => {
+          finishError(err instanceof Error ? err : new Error(String(err)));
+        });
+
+        reqOut.end();
       });
-      httpStatus = resp.status;
-      resp.headers.forEach((value, key) => {
-        responseHeaders[key.toLowerCase()] = value;
-      });
-      // Immediately release body stream without buffering remote HTML
-      try {
-        await resp.body?.cancel();
-      } catch {
-        // ignore
-      }
+
+      httpStatus = probeResult.statusCode;
+      Object.assign(responseHeaders, probeResult.headers);
     } catch {
       httpsEnforced = false;
       res.status(502).json({
@@ -1119,6 +1329,7 @@ app.get('/api/health', (_req, res) => {
   res.status(200).json({
     ok: true,
     geminiConfigured: Boolean(process.env.GEMINI_API_KEY),
+    firebaseAuthConfigured: Boolean(getFirebaseProjectId()),
   });
 });
 
