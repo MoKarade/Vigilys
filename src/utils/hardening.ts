@@ -21,12 +21,18 @@ function getCryptoApi(): Crypto {
  */
 export function secureRandomId(prefix: string): string {
   const cryptoApi = getCryptoApi();
-  const bytes = new Uint8Array(12);
-  cryptoApi.getRandomValues(bytes);
   const alphabet = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+  // Rejection sampling: 256 / 62 = 4 -> limit = 248 (eliminates modulo bias)
+  const limit = Math.floor(256 / alphabet.length) * alphabet.length;
+  const buf = new Uint8Array(24);
   let token = '';
-  for (let i = 0; i < bytes.length; i++) {
-    token += alphabet[bytes[i] % alphabet.length];
+  while (token.length < 12) {
+    cryptoApi.getRandomValues(buf);
+    for (let i = 0; i < buf.length && token.length < 12; i++) {
+      if (buf[i] < limit) {
+        token += alphabet[buf[i] % alphabet.length];
+      }
+    }
   }
   const safePrefix = prefix.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 16) || 'id';
   return `${safePrefix}_${token}`;
@@ -162,6 +168,8 @@ export interface HardwareKeyRecord {
   transports: string[];
   algorithm: string;
   registeredAtIso: string;
+  publicKeyBase64?: string;
+  publicKeyAlgorithm?: number;
   role?: 'primary' | 'backup' | 'mobile_nfc' | 'platform_enclave';
   lastTestedAtIso?: string;
   lastTestVerdict?: 'verified_hardware' | 'verified_presence' | 'failed';
@@ -292,6 +300,7 @@ export async function registerHardwareSecurityKey(
     const credentialIdBase64 = toBase64(rawId);
     const response = cred.response as AuthenticatorAttestationResponse & {
       getTransports?: () => string[];
+      getPublicKey?: () => ArrayBuffer | null;
       getPublicKeyAlgorithm?: () => number;
     };
     const transports =
@@ -301,11 +310,18 @@ export async function registerHardwareSecurityKey(
           ? ['usb', 'nfc']
           : ['internal'];
 
-    const algCode =
+    const rawAlgCode =
       typeof response.getPublicKeyAlgorithm === 'function'
         ? response.getPublicKeyAlgorithm()
-        : -7;
+        : undefined;
+    const algCode = typeof rawAlgCode === 'number' ? rawAlgCode : -7;
     const algorithm = algCode === -8 ? 'EdDSA' : algCode === -257 ? 'RS256' : 'ES256';
+    const rawPublicKey =
+      typeof response.getPublicKey === 'function' ? response.getPublicKey() : null;
+    const publicKeyBase64 =
+      rawPublicKey && rawPublicKey.byteLength > 0
+        ? toBase64(new Uint8Array(rawPublicKey))
+        : undefined;
 
     return {
       record: {
@@ -319,6 +335,8 @@ export async function registerHardwareSecurityKey(
         transports: transports.slice(0, 6),
         algorithm,
         registeredAtIso: new Date().toISOString(),
+        ...(publicKeyBase64 ? { publicKeyBase64 } : {}),
+        ...(typeof rawAlgCode === 'number' ? { publicKeyAlgorithm: rawAlgCode } : {}),
         role: options?.role ?? (attachment === 'platform' ? 'platform_enclave' : 'primary'),
       },
     };
@@ -357,20 +375,138 @@ export async function registerHardwareSecurityKey(
   }
 }
 
+function toBase64Url(bytes: Uint8Array): string {
+  return toBase64(bytes).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+}
+
+function normalizeCredentialId(b64: string): string {
+  try {
+    return toBase64(fromBase64(b64.trim()));
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * Converts an ASN.1 DER ECDSA signature into raw IEEE P1363 (r || s) format for Web Crypto.
+ * Also accepts an already-raw 64-byte P1363 P-256 signature.
+ */
+export function normalizeEcdsaP256SignatureToP1363(signatureBytes: Uint8Array): Uint8Array | null {
+  const coordLen = 32;
+  if (signatureBytes.length >= 8 && signatureBytes[0] === 0x30) {
+    let offset = 2;
+    let seqLen = signatureBytes[1];
+    if (seqLen & 0x80) {
+      const lenBytes = seqLen & 0x7f;
+      if (lenBytes === 0 || lenBytes > 2 || offset + lenBytes > signatureBytes.length) return null;
+      seqLen = 0;
+      for (let i = 0; i < lenBytes; i++) {
+        seqLen = (seqLen << 8) | signatureBytes[2 + i];
+      }
+      offset = 2 + lenBytes;
+    }
+    if (offset + seqLen === signatureBytes.length && signatureBytes[offset] === 0x02) {
+      const rLen = signatureBytes[offset + 1];
+      const rStart = offset + 2;
+      const sTagOffset = rStart + rLen;
+      if (sTagOffset + 2 <= signatureBytes.length && signatureBytes[sTagOffset] === 0x02) {
+        const sLen = signatureBytes[sTagOffset + 1];
+        const sStart = sTagOffset + 2;
+        if (sStart + sLen === signatureBytes.length) {
+          let r = signatureBytes.slice(rStart, rStart + rLen);
+          let s = signatureBytes.slice(sStart, sStart + sLen);
+          while (r.length > coordLen && r[0] === 0x00) r = r.slice(1);
+          while (s.length > coordLen && s[0] === 0x00) s = s.slice(1);
+          if (r.length <= coordLen && s.length <= coordLen) {
+            const out = new Uint8Array(coordLen * 2);
+            out.set(r, coordLen - r.length);
+            out.set(s, coordLen * 2 - s.length);
+            return out;
+          }
+        }
+      }
+    }
+  }
+  if (signatureBytes.length === coordLen * 2) {
+    return signatureBytes;
+  }
+  return null;
+}
+
+/**
+ * Cryptographically verifies a WebAuthn ES256 (ECDSA P-256) assertion signature
+ * over `authData || SHA-256(clientDataJSON)` against a stored SPKI public key.
+ */
+export async function verifyWebAuthnEcdsaP256Signature(
+  publicKeySpkiBase64: string,
+  authenticatorDataBytes: Uint8Array,
+  clientDataJsonBytes: Uint8Array,
+  signatureBytes: Uint8Array
+): Promise<boolean> {
+  try {
+    const p1363Sig = normalizeEcdsaP256SignatureToP1363(signatureBytes);
+    if (!p1363Sig || !publicKeySpkiBase64.trim()) return false;
+
+    const cryptoApi = getCryptoApi();
+    const spkiBytes = fromBase64(publicKeySpkiBase64.trim());
+    const publicKey = await cryptoApi.subtle.importKey(
+      'spki',
+      new Uint8Array(spkiBytes).buffer,
+      { name: 'ECDSA', namedCurve: 'P-256' },
+      false,
+      ['verify']
+    );
+
+    const clientDataHash = new Uint8Array(
+      await cryptoApi.subtle.digest('SHA-256', new Uint8Array(clientDataJsonBytes).buffer)
+    );
+    const signedPayload = new Uint8Array(authenticatorDataBytes.length + clientDataHash.length);
+    signedPayload.set(authenticatorDataBytes, 0);
+    signedPayload.set(clientDataHash, authenticatorDataBytes.length);
+
+    return await cryptoApi.subtle.verify(
+      { name: 'ECDSA', hash: 'SHA-256' },
+      publicKey,
+      new Uint8Array(p1363Sig).buffer,
+      signedPayload.buffer
+    );
+  } catch {
+    return false;
+  }
+}
+
+export interface VerifyHardwareKeyOptions {
+  allowedKeys?: HardwareKeyRecord[];
+  expectedOrigin?: string;
+  expectedRpId?: string;
+}
+
 export async function verifyHardwareSecurityKey(
   credentialIdsBase64: string[],
-  userVerification: UserVerificationRequirement = 'preferred'
-): Promise<{ verified: boolean; matchedCredentialId?: string; error?: string }> {
-  if (!isWebAuthnSupported() || credentialIdsBase64.length === 0) {
-    return { verified: false, error: 'Aucune clé FIDO2 enregistrée.' };
+  userVerification: UserVerificationRequirement = 'preferred',
+  options?: VerifyHardwareKeyOptions
+): Promise<{
+  verified: boolean;
+  signatureVerified: boolean;
+  matchedCredentialId?: string;
+  error?: string;
+}> {
+  const allowedKeys = options?.allowedKeys ?? [];
+  const effectiveIds =
+    credentialIdsBase64.length > 0
+      ? credentialIdsBase64.filter(Boolean)
+      : allowedKeys.map((k) => k.credentialIdBase64).filter(Boolean);
+
+  if (!isWebAuthnSupported() || effectiveIds.length === 0) {
+    return { verified: false, signatureVerified: false, error: 'Aucune clé FIDO2 enregistrée.' };
   }
   try {
     const cryptoApi = getCryptoApi();
     const challenge = new Uint8Array(32);
     cryptoApi.getRandomValues(challenge);
 
-    const allowCredentials: PublicKeyCredentialDescriptor[] = credentialIdsBase64.map((b64) => ({
-      type: 'public-key',
+    const allowCredentials: PublicKeyCredentialDescriptor[] = effectiveIds.map((b64) => ({
+      type: 'public-key' as const,
       id: new Uint8Array(fromBase64(b64)).buffer,
     }));
 
@@ -384,13 +520,103 @@ export async function verifyHardwareSecurityKey(
     })) as PublicKeyCredential | null;
 
     if (!assertion) {
-      return { verified: false, error: 'Authentification FIDO2 annulée.' };
+      return { verified: false, signatureVerified: false, error: 'Authentification FIDO2 annulée.' };
     }
+
     const matched = toBase64(new Uint8Array(assertion.rawId));
-    return { verified: true, matchedCredentialId: matched };
+    const normalizedAllowedIds = new Set(effectiveIds.map(normalizeCredentialId).filter(Boolean));
+    if (!normalizedAllowedIds.has(matched)) {
+      return {
+        verified: false,
+        signatureVerified: false,
+        matchedCredentialId: matched,
+        error: 'Clé FIDO2 non autorisée pour ce compte.',
+      };
+    }
+
+    const resp = assertion.response as AuthenticatorAssertionResponse;
+    const authDataBytes = new Uint8Array(resp.authenticatorData);
+    const clientDataBytes = new Uint8Array(resp.clientDataJSON);
+    const signatureBytes = new Uint8Array(resp.signature);
+
+    if (authDataBytes.length < 37) {
+      return {
+        verified: false,
+        signatureVerified: false,
+        matchedCredentialId: matched,
+        error: 'AuthenticatorData FIDO2 invalide.',
+      };
+    }
+
+    const clientDataText = new TextDecoder().decode(clientDataBytes);
+    const clientData = JSON.parse(clientDataText) as Record<string, unknown>;
+    const expectedChallenge = toBase64Url(challenge);
+    const expectedOrigin =
+      options?.expectedOrigin ?? (typeof window !== 'undefined' ? window.location.origin : '');
+    const expectedRpId =
+      options?.expectedRpId ?? (typeof window !== 'undefined' ? window.location.hostname || 'localhost' : 'localhost');
+
+    const typeOk = clientData.type === 'webauthn.get';
+    const challengeOk = clientData.challenge === expectedChallenge;
+    const originOk =
+      !Boolean(clientData.crossOrigin) &&
+      (!expectedOrigin || clientData.origin === expectedOrigin);
+
+    const rpIdDigest = new Uint8Array(
+      await cryptoApi.subtle.digest('SHA-256', new TextEncoder().encode(expectedRpId.trim().toLowerCase()))
+    );
+    let rpIdHashOk = true;
+    for (let i = 0; i < 32; i++) {
+      if (authDataBytes[i] !== rpIdDigest[i]) {
+        rpIdHashOk = false;
+        break;
+      }
+    }
+
+    const flagsByte = authDataBytes[32];
+    const userPresent = Boolean(flagsByte & 0x01);
+    const userVerified = Boolean(flagsByte & 0x04);
+    const uvOk = userVerification !== 'required' || userVerified;
+
+    if (!typeOk || !challengeOk || !originOk || !rpIdHashOk || !userPresent || !uvOk) {
+      return {
+        verified: false,
+        signatureVerified: false,
+        matchedCredentialId: matched,
+        error: 'Assertion FIDO2 rejetée (défi, origine, RP ID ou présence utilisateur invalide).',
+      };
+    }
+
+    const matchedKeyRecord = allowedKeys.find(
+      (k) => normalizeCredentialId(k.credentialIdBase64) === matched
+    );
+    if (matchedKeyRecord?.publicKeyBase64) {
+      const alg = matchedKeyRecord.publicKeyAlgorithm;
+      const isP256 = alg === undefined || alg === -7;
+      if (isP256) {
+        const signatureVerified = await verifyWebAuthnEcdsaP256Signature(
+          matchedKeyRecord.publicKeyBase64,
+          authDataBytes,
+          clientDataBytes,
+          signatureBytes
+        );
+        if (!signatureVerified) {
+          return {
+            verified: false,
+            signatureVerified: false,
+            matchedCredentialId: matched,
+            error: 'Signature cryptographique ECDSA P-256 invalide.',
+          };
+        }
+        return { verified: true, signatureVerified: true, matchedCredentialId: matched };
+      }
+    }
+
+    return { verified: true, signatureVerified: false, matchedCredentialId: matched };
   } catch {
     return {
       verified: false,
+      signatureVerified: false,
       error: 'Échec de vérification de la clé physique FIDO2. Touchez votre clé USB/NFC.',
     };
   }
@@ -401,6 +627,7 @@ export async function registerLocalPasskey(userLabel: string): Promise<string | 
   return record?.credentialIdBase64 ?? null;
 }
 
+/** @deprecated Thin compatibility wrapper for SecurityContext; use verifyHardwareSecurityKey directly. */
 export async function verifyLocalPasskey(credentialIdBase64: string): Promise<boolean> {
   const res = await verifyHardwareSecurityKey([credentialIdBase64], 'required');
   return res.verified;

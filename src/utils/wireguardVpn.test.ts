@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   buildHomeVpnBundle,
   generateWireGuardKeyPair,
+  sanitizeEndpoint,
   x25519ScalarMult,
 } from './wireguardVpn';
 
@@ -77,4 +78,26 @@ test('generateWireGuardKeyPair & buildHomeVpnBundle generate valid 44-char Base6
   assert.ok(bundle.clientConfig.includes('Endpoint = vpn.maison-exemple.fr:51820'));
   assert.ok(bundle.clientConfig.includes('AllowedIPs = 0.0.0.0/0, ::/0'));
   assert.ok(bundle.clientConfig.includes('DNS = 9.9.9.9, 149.112.112.112'));
+  assert.ok(bundle.serverConfig.includes('-o eth0 -j MASQUERADE'));
+});
+
+test('sanitizeEndpoint preserves IPv6 literals and buildHomeVpnBundle supports custom wanInterface', () => {
+  assert.equal(sanitizeEndpoint('[2001:db8::1]:51820'), '[2001:db8::1]:51820');
+  assert.equal(sanitizeEndpoint('https://[2001:db8::1]/path'), '[2001:db8::1]');
+
+  const bundle = buildHomeVpnBundle({
+    publicEndpoint: '[2001:db8::1]:51820',
+    listenPort: 51820,
+    subnetPrefix: '10.13.13',
+    clientName: 'Linux-Client',
+    tunnelMode: 'full',
+    dnsChoice: 'cloudflare_1111',
+    hostTarget: 'docker',
+    enablePresharedKey: false,
+    wanInterface: 'enp3s0; rm -rf /',
+  });
+
+  assert.ok(bundle.clientConfig.includes('Endpoint = [2001:db8::1]:51820\n'));
+  assert.ok(!bundle.clientConfig.includes(':51820:51820'));
+  assert.ok(bundle.serverConfig.includes('-o enp3s0rm-rf -j MASQUERADE'));
 });

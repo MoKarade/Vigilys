@@ -132,6 +132,7 @@ export interface CertificateVerificationResult {
   merkleRootValid: boolean;
   flowDigestsValid: boolean;
   signatureValid: boolean;
+  thumbprintValid: boolean;
   tamperedFlows: string[];
   reasonFr: string;
 }
@@ -321,7 +322,10 @@ function readLocalStorageVigilysEntries(
   try {
     for (let i = 0; i < localStorage.length; i++) {
       const k = localStorage.key(i);
-      if (k && k.startsWith('vigilys_')) {
+      if (
+        k &&
+        (k.startsWith('vigilys_') || k.includes('local_secret_key') || k.includes('totp_accounts'))
+      ) {
         entries.push([k, localStorage.getItem(k) || '']);
       }
     }
@@ -662,6 +666,10 @@ export async function runFullCryptographicAudit(
     }
 
     const twoFaActive = input.profile.twoFactorEnabled;
+    const hasProfileTotpSecret = Boolean(twoFaActive && input.profile.twoFactorSecret);
+    const profileSecretSealed =
+      !hasProfileTotpSecret || input.profile.twoFactorSecret.startsWith('enc.');
+
     const checks: CryptoProofCheck[] = [
       {
         id: 'totp-rfc6238-vector',
@@ -674,10 +682,12 @@ export async function runFullCryptographicAudit(
       {
         id: 'totp-aes-sealing',
         label: 'Scellement AES-256-GCM des secrets TOTP',
-        passed: sealingOk,
-        detail: sealingOk
-          ? 'Scellement et déscellement AES-256-GCM des clés Base32 vérifiés localement.'
-          : 'Échec du scellement AES-256-GCM des secrets TOTP.',
+        passed: sealingOk && profileSecretSealed,
+        detail: !sealingOk
+          ? 'Échec du scellement AES-256-GCM des secrets TOTP.'
+          : !profileSecretSealed
+            ? 'Échec : le secret TOTP du profil (twoFactorSecret) est stocké en clair (préfixe enc. absent).'
+            : 'Scellement et déscellement AES-256-GCM des clés Base32 vérifiés localement.',
       },
       {
         id: 'totp-user-coverage',
@@ -690,7 +700,11 @@ export async function runFullCryptographicAudit(
     ];
 
     const status: CryptoFlowStatus =
-      !rfcVectorOk || !sealingOk ? 'failed' : twoFaActive ? 'certified' : 'attention';
+      !rfcVectorOk || !sealingOk || !profileSecretSealed
+        ? 'failed'
+        : twoFaActive
+          ? 'certified'
+          : 'attention';
 
     flows.push(
       await finalizeFlow({
@@ -707,10 +721,14 @@ export async function runFullCryptographicAudit(
             ? `RFC 6238 certifié et 2FA actif (${input.servicesWith2FA}/${input.servicesTotal} services).`
             : status === 'attention'
               ? 'Moteur TOTP RFC 6238 certifié, mais votre 2FA principal n’est pas encore activé.'
-              : 'Anomalie sur le moteur TOTP RFC 6238.',
-        recommendation: !twoFaActive
-          ? 'Activez la synchronisation 2FA universelle dans Outils → 2FA.'
-          : null,
+              : !profileSecretSealed
+                ? 'Secret TOTP du profil détecté en clair (non scellé par AES-256-GCM).'
+                : 'Anomalie sur le moteur TOTP RFC 6238.',
+        recommendation: !profileSecretSealed
+          ? 'Re-scellez votre secret 2FA avec votre phrase maîtresse dans Outils → Coffre / 2FA.'
+          : !twoFaActive
+            ? 'Activez la synchronisation 2FA universelle dans Outils → 2FA.'
+            : null,
         checks,
       })
     );
@@ -831,18 +849,18 @@ export async function runFullCryptographicAudit(
     const checks: CryptoProofCheck[] = [
       {
         id: 'wg-rfc7748-pub',
-        label: 'Vecteur officiel RFC 7748 §6.1 (clé publique Curve25519)',
+        label: 'Auto-test vecteur RFC 7748 §6.1 (primitive X25519 Curve25519)',
         passed: rfcPubOk,
         detail: rfcPubOk
-          ? 'Multiplication scalaire Montgomery mod 2²⁵⁵−19 conforme au vecteur RFC 7748.'
+          ? 'Multiplication scalaire Montgomery mod 2²⁵⁵−19 conforme au vecteur RFC 7748 (auto-test local).'
           : 'Échec sur le vecteur de test RFC 7748.',
       },
       {
         id: 'wg-rfc7748-dh',
-        label: 'Commutativité Diffie-Hellman ECDH + PSK 256 bits',
+        label: 'Auto-test commutativité Diffie-Hellman X25519 (générateur de config)',
         passed: dhCommutativeOk,
         detail: dhCommutativeOk
-          ? 'Secret partagé Alice↔Bob identique au vecteur RFC 7748 (4a5d9d5b…1742), clés générées 100 % côté client.'
+          ? 'Secret partagé Alice↔Bob identique au vecteur RFC 7748 (4a5d9d5b…1742) · aucun tunnel VPN système actif dans le navigateur.'
           : 'Échec de l’accord de clé Diffie-Hellman X25519.',
       },
     ];
@@ -852,17 +870,17 @@ export async function runFullCryptographicAudit(
     flows.push(
       await finalizeFlow({
         id: 'vpn-wireguard-x25519',
-        title: 'Tunnel VPN Maison WireGuard',
+        title: 'Auto-test X25519 (Générateur WireGuard)',
         category: 'transport',
-        direction: 'Appareil mobile / PC ↔ Serveur domestique (UDP 51820)',
-        primitive: 'Curve25519 (X25519) + ChaCha20-Poly1305 + PSK 256 bits',
-        keyDerivation: 'Clés privées CSPRNG générées hors-ligne (jamais transmises)',
+        direction: 'Auto-test local Curve25519 → Génération de config (aucun tunnel système actif)',
+        primitive: 'Curve25519 (X25519) · auto-test mathématique hors-ligne',
+        keyDerivation: 'Clés privées CSPRNG générées localement pour export WireGuard',
         status,
         durationMs: Math.max(1, Math.round(nowMs() - t0)),
         summary:
           status === 'certified'
-            ? 'Vecteur officiel RFC 7748 X25519 vérifié au bit près · génération 100 % locale.'
-            : 'Erreur mathématique sur le générateur Curve25519.',
+            ? 'Auto-test des primitives X25519 RFC 7748 validé au bit près (hors-ligne, aucun tunnel VPN système actif).'
+            : 'Erreur mathématique sur l’auto-test Curve25519.',
         recommendation: null,
         checks,
       })
@@ -949,9 +967,6 @@ export async function runFullCryptographicAudit(
       ? await input.runtimeOverrides.sessionTokenProbe()
       : await defaultSessionTokenProbe(input.radioSilenceActive);
 
-    const transportOk =
-      env.secureContext || env.protocol === 'https:' || env.protocol === 'http:';
-
     const checks: CryptoProofCheck[] = [
       {
         id: 'transport-secure-context',
@@ -1018,7 +1033,7 @@ export async function runFullCryptographicAudit(
     const shannonBits = computeShannonEntropyBitsPerByte(randomSample);
     const csprngHealthy = shannonBits >= 7.0;
 
-    // Scan Vigilys localStorage keys for any raw OAuth Bearer tokens or plaintext password fields
+    // Scan Vigilys localStorage keys for raw OAuth tokens or unsealed secrets
     const entries = readLocalStorageVigilysEntries(input.runtimeOverrides);
     const suspiciousLeaks: string[] = [];
     for (const [key, value] of entries) {
@@ -1028,8 +1043,54 @@ export async function runFullCryptographicAudit(
       if (/"(masterPassphrase|plaintextPassword|rawSecret|privateKey)"\s*:\s*"[^"]+"/.test(value)) {
         suspiciousLeaks.push(`${key} (secret en clair)`);
       }
+      const twoFactorMatch = /"twoFactorSecret"\s*:\s*"([^"]+)"/.exec(value);
+      if (twoFactorMatch && !twoFactorMatch[1].startsWith('enc.')) {
+        suspiciousLeaks.push(`${key} (twoFactorSecret en clair)`);
+      }
+      const secretFieldMatches = value.matchAll(/"secret"\s*:\s*"([^"]+)"/g);
+      for (const m of secretFieldMatches) {
+        if (!m[1].startsWith('enc.')) {
+          suspiciousLeaks.push(`${key} (champ secret en clair)`);
+          break;
+        }
+      }
+      if (key.includes('vigilys_totp_accounts') && value.trim() && value.trim() !== '[]') {
+        try {
+          const parsed = JSON.parse(value) as Array<{ secret?: string }>;
+          if (
+            Array.isArray(parsed) &&
+            parsed.some((item) => typeof item?.secret === 'string' && item.secret && !item.secret.startsWith('enc.')) &&
+            !suspiciousLeaks.some((l) => l.startsWith(`${key} `))
+          ) {
+            suspiciousLeaks.push(`${key} (comptes TOTP non scellés)`);
+          }
+        } catch {
+          if (!suspiciousLeaks.some((l) => l.startsWith(`${key} `))) {
+            suspiciousLeaks.push(`${key} (données TOTP non scellées)`);
+          }
+        }
+      }
+      if (key.includes('local_secret_key')) {
+        const trimmedVal = value.trim();
+        if (trimmedVal && !trimmedVal.startsWith('enc.')) {
+          suspiciousLeaks.push(`${key} (clé secrète locale en clair)`);
+        }
+      }
+      const localSecretMatch = /"local_secret_key"\s*:\s*"([^"]+)"/.exec(value);
+      if (localSecretMatch && !localSecretMatch[1].startsWith('enc.')) {
+        suspiciousLeaks.push(`${key} (local_secret_key en clair)`);
+      }
     }
     const zeroPlaintextLeak = suspiciousLeaks.length === 0;
+
+    const allVaultItemsSealed = input.vaultItems.every(
+      (item) => item.cipher === 'AES-256-GCM' && item.ciphertext.startsWith('v2:')
+    );
+    const cloudIsolationOk =
+      !input.isCloudConnected ||
+      (Boolean(input.profile.ownerId?.trim()) && allVaultItemsSealed);
+    const isolationOk =
+      env.secureContext && env.cspEnforced && zeroPlaintextLeak && cloudIsolationOk;
 
     const checks: CryptoProofCheck[] = [
       {
@@ -1048,16 +1109,29 @@ export async function runFullCryptographicAudit(
       },
       {
         id: 'storage-cloud-isolation',
-        label: 'Cloisonnement des données & purge mémoire active',
-        passed: true,
-        detail: input.isCloudConnected
-          ? 'Synchronisation Firestore isolée par UID propriétaire (règles strictes) + purge RAM au verrouillage.'
-          : 'Mode local isolé au navigateur · aucune donnée transmise vers le cloud sans connexion Google.',
+        label: 'Cloisonnement des données & isolation d’origine',
+        passed: isolationOk,
+        detail: !isolationOk
+          ? `Isolation incomplète (${[
+              !env.secureContext ? 'contexte non HTTPS' : '',
+              !env.cspEnforced ? 'CSP absente' : '',
+              !zeroPlaintextLeak ? 'secret en clair détecté' : '',
+              !cloudIsolationOk ? 'élément coffre non scellé v2 ou UID manquant' : '',
+            ]
+              .filter(Boolean)
+              .join(', ')}).`
+          : input.isCloudConnected
+            ? 'Contexte sécurisé, CSP active, zéro fuite locale et éléments coffre scellés v2 sous UID propriétaire.'
+            : 'Mode local isolé au navigateur (contexte sécurisé + CSP active + 0 fuite locale).',
       },
     ];
 
     const status: CryptoFlowStatus =
-      !csprngHealthy || !zeroPlaintextLeak ? 'failed' : 'certified';
+      !csprngHealthy || !zeroPlaintextLeak
+        ? 'failed'
+        : isolationOk
+          ? 'certified'
+          : 'attention';
 
     flows.push(
       await finalizeFlow({
@@ -1071,11 +1145,15 @@ export async function runFullCryptographicAudit(
         durationMs: Math.max(1, Math.round(nowMs() - t0)),
         summary:
           status === 'certified'
-            ? `CSPRNG sain (${shannonBits.toFixed(2)} bits/o) et 0 secret en clair dans le stockage local.`
-            : 'Anomalie détectée dans l’entropie CSPRNG ou le stockage local.',
+            ? `CSPRNG sain (${shannonBits.toFixed(2)} bits/o), isolation vérifiée et 0 secret en clair dans le stockage local.`
+            : status === 'attention'
+              ? 'CSPRNG sain, mais le cloisonnement (HTTPS, CSP ou scellement cloud) doit être renforcé.'
+              : 'Anomalie détectée dans l’entropie CSPRNG ou fuite de secret en clair dans le stockage local.',
         recommendation: !zeroPlaintextLeak
-          ? 'Activez le Mode Silence Radio ou videz les données du navigateur immédiatement.'
-          : null,
+          ? 'Activez le Mode Silence Radio, scellez vos secrets et videz les données en clair du navigateur.'
+          : !isolationOk
+            ? 'Assurez-vous d’utiliser HTTPS avec une politique CSP active et des éléments chiffrés v2.'
+            : null,
         checks,
       })
     );
@@ -1185,8 +1263,9 @@ export async function verifyAuditCertificate(
       merkleRootValid: false,
       flowDigestsValid: false,
       signatureValid: false,
+      thumbprintValid: false,
       tamperedFlows: [],
-      reasonFr: 'Structure de certificat cryptographique Vigilys invalide.',
+      reasonFr: 'Structure de preuve d’intégrité locale Vigilys invalide.',
     };
   }
 
@@ -1210,7 +1289,29 @@ export async function verifyAuditCertificate(
     cert.signature.merkleRootSha256 || ''
   );
 
-  // 3. Verify ECDSA P-256 signature over canonical payload
+  // 3. Verify publicKeyThumbprintSha256 matches embedded publicKeyJwk
+  let thumbprintValid = false;
+  try {
+    const jwk = cert.signature.publicKeyJwk;
+    if (jwk && jwk.crv && jwk.kty && jwk.x && jwk.y) {
+      const recomputedThumbprint = await sha256Hex(
+        canonicalStringify({
+          crv: jwk.crv,
+          kty: jwk.kty,
+          x: jwk.x,
+          y: jwk.y,
+        })
+      );
+      thumbprintValid = timingSafeEqual(
+        recomputedThumbprint,
+        cert.signature.publicKeyThumbprintSha256 || ''
+      );
+    }
+  } catch {
+    thumbprintValid = false;
+  }
+
+  // 4. Verify ECDSA P-256 signature over canonical payload
   let signatureValid = false;
   try {
     const cryptoApi = getCryptoApi();
@@ -1237,14 +1338,17 @@ export async function verifyAuditCertificate(
     signatureValid = false;
   }
 
-  const valid = flowDigestsValid && merkleRootValid && signatureValid;
-  let reasonFr = 'Certificat authentique : empreintes SHA-256, racine de Merkle et signature ECDSA P-256 intactes.';
+  const valid = flowDigestsValid && merkleRootValid && thumbprintValid && signatureValid;
+  let reasonFr =
+    'Preuve d’intégrité locale auto-signée intacte : empreintes SHA-256, racine de Merkle, empreinte de clé publique et signature ECDSA P-256 éphémère vérifiées (sans autorité tierce).';
   if (!flowDigestsValid) {
     reasonFr = `Altération détectée sur ${tamperedFlows.length} flux : ${tamperedFlows.join(', ')}.`;
   } else if (!merkleRootValid) {
     reasonFr = 'Racine de Merkle SHA-256 incohérente : le rapport a été modifié après signature.';
+  } else if (!thumbprintValid) {
+    reasonFr = 'Empreinte SHA-256 de clé publique incohérente avec la clé JWK intégrée.';
   } else if (!signatureValid) {
-    reasonFr = 'Signature cryptographique ECDSA P-256 invalide : le certificat a été altéré.';
+    reasonFr = 'Signature cryptographique ECDSA P-256 invalide : la preuve locale a été altérée.';
   }
 
   return {
@@ -1252,6 +1356,7 @@ export async function verifyAuditCertificate(
     merkleRootValid,
     flowDigestsValid,
     signatureValid,
+    thumbprintValid,
     tamperedFlows,
     reasonFr,
   };
@@ -1269,7 +1374,7 @@ export function buildCryptographicAuditReportText(
 
   const lines: string[] = [
     '==============================================================================',
-    '  VIGILYS — RAPPORT D’AUDIT CRYPTOGRAPHIQUE COMPLET (E2E)',
+    '  VIGILYS — PREUVE D’INTÉGRITÉ LOCALE AUTO-SIGNÉE (AUDIT E2E)',
     '==============================================================================',
     `Identifiant certificat : ${cert.certificateId}`,
     `Date d’audit (UTC)     : ${cert.auditedAtIso}`,
@@ -1313,8 +1418,9 @@ export function buildCryptographicAuditReportText(
   lines.push(
     '',
     '==============================================================================',
-    '  SCEAU CRYPTOGRAPHIQUE & PREUVE D’INTÉGRITÉ',
+    '  SCEAU CRYPTOGRAPHIQUE — PREUVE D’INTÉGRITÉ LOCALE AUTO-SIGNÉE',
     '==============================================================================',
+    'Type de preuve          : Preuve d’intégrité locale auto-signée (clé ECDSA P-256 éphémère, sans autorité tierce)',
     `Algorithme de signature : ${cert.signature.algorithm}`,
     `Date de signature (UTC) : ${cert.signature.signedAtIso}`,
     `Racine Merkle SHA-256   : ${cert.signature.merkleRootSha256}`,

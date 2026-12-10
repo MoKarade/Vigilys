@@ -101,8 +101,17 @@ test('full E2E cryptographic audit certifies all 8 flows on a hardened workspace
   assert.equal(verification.valid, true);
   assert.equal(verification.flowDigestsValid, true);
   assert.equal(verification.merkleRootValid, true);
+  assert.equal(verification.thumbprintValid, true);
   assert.equal(verification.signatureValid, true);
+  assert.match(verification.reasonFr, /auto-signée/i);
   assert.deepEqual(verification.tamperedFlows, []);
+
+  // Tampering publicKeyThumbprintSha256 must fail verification
+  const badThumbCert = structuredClone(cert);
+  badThumbCert.signature.publicKeyThumbprintSha256 = '0'.repeat(64);
+  const badThumbRes = await verifyAuditCertificate(badThumbCert);
+  assert.equal(badThumbRes.valid, false);
+  assert.equal(badThumbRes.thumbprintValid, false);
 });
 
 test('tampering with a single flow status or digest invalidates the ECDSA P-256 certificate immediately', async () => {
@@ -183,6 +192,70 @@ test('forensic text report includes certificate ID, all 8 flows, Merkle root, an
   assert.ok(report.includes(cert.signature.merkleRootSha256));
   assert.ok(report.includes(cert.signature.signatureBase64Url));
   assert.ok(report.includes('COFFRE-FORT ZERO-KNOWLEDGE'));
-  assert.ok(report.includes('TUNNEL VPN MAISON WIREGUARD'));
+  assert.ok(report.includes('AUTO-TEST X25519 (GÉNÉRATEUR WIREGUARD)'));
+  assert.ok(report.includes('auto-signée'));
   assert.ok(report.includes('ECDSA-P256-SHA256'));
+});
+
+test('Flow 3 flags plaintext twoFactorSecret and Flow 8 scans TOTP/local secret leaks and real isolation checks', async () => {
+  const plaintextCert = await runFullCryptographicAudit(
+    makeHardenedInput({
+      profile: {
+        ...INITIAL_PROFILE,
+        twoFactorEnabled: true,
+        twoFactorSecret: 'JBSWY3DPEHPK3PXP', // unsealed plaintext!
+        vaultVerifier: 'v2.salt.iv.cipher',
+      },
+      runtimeOverrides: {
+        secureContext: true,
+        protocol: 'https:',
+        cspEnforced: false,
+        webAuthnAvailable: true,
+        sessionTokenProbe: async () => ({ ok: true, segments: 6, detail: 'OK' }),
+        localStorageEntries: [
+          ['vigilys_human_v2', '{"twoFactorSecret":"JBSWY3DPEHPK3PXP"}'],
+          ['vigilys_totp_accounts_v1', '[{"id":"1","secret":"PLAINTEXTBASE32"}]'],
+          ['vigilys_local_secret_key_v1', 'VG-PLAINTEXT-LOCAL-KEY'],
+        ],
+      },
+    })
+  );
+
+  const flow3 = plaintextCert.flows.find((f) => f.id === 'totp-rfc6238-sealed');
+  const flow5 = plaintextCert.flows.find((f) => f.id === 'vpn-wireguard-x25519');
+  const flow8 = plaintextCert.flows.find((f) => f.id === 'storage-isolation');
+
+  assert.equal(flow3?.status, 'failed');
+  assert.match(flow5?.summary || '', /aucun tunnel VPN système actif/i);
+  assert.equal(flow8?.status, 'failed');
+  const leakCheck = flow8?.checks.find((c) => c.id === 'storage-no-plaintext-leak');
+  const isoCheck = flow8?.checks.find((c) => c.id === 'storage-cloud-isolation');
+  assert.equal(leakCheck?.passed, false);
+  assert.match(leakCheck?.detail || '', /vigilys_human_v2/);
+  assert.match(leakCheck?.detail || '', /vigilys_totp_accounts_v1/);
+  assert.match(leakCheck?.detail || '', /vigilys_local_secret_key_v1/);
+  assert.equal(isoCheck?.passed, false);
+
+  // Without CSP or leaks, storage-cloud-isolation still evaluates to failed check / attention status
+  const noCspCert = await runFullCryptographicAudit(
+    makeHardenedInput({
+      runtimeOverrides: {
+        secureContext: true,
+        protocol: 'https:',
+        cspEnforced: false,
+        webAuthnAvailable: true,
+        sessionTokenProbe: async () => ({ ok: true, segments: 6, detail: 'OK' }),
+        localStorageEntries: [
+          ['vigilys_human_v2', '{"twoFactorSecret":"enc.salt.iv.cipher"}'],
+          ['vigilys_totp_accounts_v1', '[]'],
+        ],
+      },
+    })
+  );
+  const noCspFlow8 = noCspCert.flows.find((f) => f.id === 'storage-isolation');
+  assert.equal(noCspFlow8?.status, 'attention');
+  assert.equal(
+    noCspFlow8?.checks.find((c) => c.id === 'storage-cloud-isolation')?.passed,
+    false
+  );
 });

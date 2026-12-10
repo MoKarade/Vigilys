@@ -14,7 +14,7 @@ export interface ShamirShare {
   index: number; // 1..n
   threshold: number; // k
   total: number; // n
-  code: string; // VG-S23-1-<hex>-<crc4>
+  code: string; // VG-S<k>-<n>-<i>-<hex>-<crc4>
 }
 
 export interface OfflineEmergencyKitParams {
@@ -110,8 +110,14 @@ export function splitSecretShamir(
   if (trimmed.length < 4) {
     throw new Error('Le secret à partager doit contenir au moins 4 caractères.');
   }
-  if (threshold < 2 || totalShares < threshold || totalShares > 10) {
-    throw new Error('Paramètres de seuil invalides (2 <= seuil <= total <= 10).');
+  if (
+    !Number.isInteger(threshold) ||
+    !Number.isInteger(totalShares) ||
+    threshold < 2 ||
+    totalShares < threshold ||
+    totalShares > 255
+  ) {
+    throw new Error('Paramètres de seuil invalides (2 <= seuil <= total <= 255).');
   }
 
   const secretBytes = new TextEncoder().encode(trimmed);
@@ -124,8 +130,8 @@ export function splitSecretShamir(
     const rand = new Uint8Array(threshold - 1);
     cryptoApi.getRandomValues(rand);
     for (let c = 1; c < threshold; c++) {
-      // Ensure top coefficient is non-zero for full degree
-      coeffs[c] = c === threshold - 1 && rand[c - 1] === 0 ? 1 : rand[c - 1];
+      // Uniform random byte in GF(256), including 0, for information-theoretic secrecy
+      coeffs[c] = rand[c - 1];
     }
 
     for (let s = 0; s < totalShares; s++) {
@@ -145,7 +151,7 @@ export function splitSecretShamir(
       index: shareIndex,
       threshold,
       total: totalShares,
-      code: `VG-S${threshold}${totalShares}-${shareIndex}-${hex}-${tag}`,
+      code: `VG-S${threshold}-${totalShares}-${shareIndex}-${hex}-${tag}`,
     };
   });
 }
@@ -159,13 +165,20 @@ interface ParsedShamirShare {
 
 function parseShamirShareCode(raw: string): ParsedShamirShare {
   const clean = raw.trim().toUpperCase();
-  const match = /^VG-S(\d)(\d+)-(\d+)-([0-9A-F]+)-([0-9A-F]{4})$/.exec(clean);
+  const modernMatch = /^VG-S(\d+)-(\d+)-(\d+)-([0-9A-F]+)-([0-9A-F]{4})$/.exec(clean);
+  const legacyMatch = modernMatch
+    ? null
+    : /^VG-S(\d)(\d+)-(\d+)-([0-9A-F]+)-([0-9A-F]{4})$/.exec(clean);
+  const match = modernMatch ?? legacyMatch;
   if (!match) {
-    throw new Error('Format de part Shamir non reconnu (attendu : VG-S23-1-...).');
+    throw new Error('Format de part Shamir non reconnu (attendu : VG-S2-3-1-... ou VG-S23-1-...).');
   }
   const threshold = Number(match[1]);
   const total = Number(match[2]);
   const index = Number(match[3]);
+  if (threshold < 2 || total < threshold || total > 255) {
+    throw new Error(`Paramètres de seuil invalides dans la part #${index}.`);
+  }
   const data = hexToBytes(match[4]);
   const expectedTag = shortChecksumHex(new Uint8Array([threshold, total, index, ...data]));
   if (expectedTag !== match[5]) {
