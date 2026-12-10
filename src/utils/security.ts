@@ -791,6 +791,7 @@ Cordialement,
 ${display}`;
 }
 
+/** @deprecated Kept for ToolsView compatibility until Wave 3 cleanup. */
 export function generateExtensionPackage(
   rules: ExtensionRules,
   blocklist: string[],

@@ -141,7 +141,7 @@ export function inspectUrlAndMessageLocal(
           });
         }
 
-        if (parsed.username || parsed.password || trimmedUrl.includes('@')) {
+        if (parsed.username || parsed.password) {
           risk += 45;
           signals.push({
             code: 'AT_CREDENTIAL_TRICK',
@@ -161,7 +161,7 @@ export function inspectUrlAndMessageLocal(
           });
         }
 
-        if (hostname.includes('xn--') || /[^\x00-\x7F]/.test(trimmedUrl)) {
+        if (hostname.includes('xn--') || /[^\x00-\x7F]/.test(hostname)) {
           risk += 45;
           signals.push({
             code: 'IDN_HOMOGRAPH',

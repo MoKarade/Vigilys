@@ -14,36 +14,49 @@ const SESSION_TTL_MS = 15 * 60 * 1000; // 15 minutes
 
 /**
  * Strips invisible prompt-injection vectors used by adversarial AI agents:
- * - Unicode Tag characters (U+E0000..U+E007F)
+ * - Unicode Tag characters (U+E0000..U+E007F) & variation selectors supplement
  * - Zero-width spaces/joiners/marks (U+200B..U+200F, U+2060..U+206F, U+FEFF)
+ * - Invisible filler/format chars (U+00AD, U+180E, U+2800, U+3164)
  * - Bidirectional override/isolate controls (U+202A..U+202E, U+2066..U+2069)
  * - ASCII control chars (0x00..0x1F, 0x7F)
+ * Collapses whitespace before truncating to maxLen.
  */
 export function sanitizeAgainstPromptInjection(raw: unknown, maxLen: number): string {
-  if (typeof raw !== 'string') return '';
+  if (typeof raw !== 'string' || maxLen <= 0) return '';
   let cleaned = '';
+  let prevWasSpace = false;
+
   for (const ch of raw) {
     const cp = ch.codePointAt(0) ?? 0;
     // Block Unicode Tag block (U+E0000..U+E007F) & variation selectors supplement
     if (cp >= 0xe0000 && cp <= 0xe01ef) continue;
-    // Block BiDi override & zero-width stealth characters
+    // Block BiDi override, zero-width, and invisible filler stealth characters
     if (
       (cp >= 0x200b && cp <= 0x200f) ||
       (cp >= 0x202a && cp <= 0x202e) ||
       (cp >= 0x2060 && cp <= 0x206f) ||
-      cp === 0xfeff
+      cp === 0xfeff ||
+      cp === 0x00ad ||
+      cp === 0x180e ||
+      cp === 0x2800 ||
+      cp === 0x3164
     ) {
       continue;
     }
-    // Replace ASCII control chars with space
-    if (cp <= 0x1f || cp === 0x7f) {
-      cleaned += ' ';
+    // Replace ASCII control chars & whitespace with a single collapsed space
+    if (cp <= 0x1f || cp === 0x7f || /\s/.test(ch)) {
+      if (cleaned.length > 0 && !prevWasSpace) {
+        cleaned += ' ';
+        prevWasSpace = true;
+        if (cleaned.length >= maxLen) break;
+      }
       continue;
     }
     cleaned += ch;
+    prevWasSpace = false;
     if (cleaned.length >= maxLen) break;
   }
-  return cleaned.replace(/\s+/g, ' ').trim().slice(0, maxLen);
+  return cleaned.trim().slice(0, maxLen);
 }
 
 /**
@@ -55,7 +68,8 @@ export function wrapUntrustedPromptData(payload: unknown): {
   block: string;
 } {
   const boundary = `UNTRUSTED_DATA_${crypto.randomBytes(8).toString('hex')}`;
-  const serialized = JSON.stringify(payload).replace(new RegExp(boundary, 'g'), '');
+  const rawJson = JSON.stringify(payload) ?? 'null';
+  const serialized = rawJson.replace(new RegExp(boundary, 'g'), '');
   return {
     boundary,
     block: `<${boundary}>\n${serialized}\n</${boundary}>`,
@@ -132,11 +146,18 @@ export function isSuspiciousAutomatedAgentUa(userAgent: string): boolean {
 
 /**
  * Verifies Same-Origin on browser-originated state-changing API calls (CSRF / cross-origin agent protection).
+ * When Origin is absent, checks Sec-Fetch-Site if provided (blocks cross-site / same-site requests).
  */
 export function isSameOriginRequest(
   originHeader: string | undefined,
-  hostHeader: string | undefined
+  hostHeader: string | undefined,
+  secFetchSite?: string | undefined
 ): boolean {
+  const normalizedSecFetchSite =
+    typeof secFetchSite === 'string' ? secFetchSite.trim().toLowerCase() : '';
+  if (normalizedSecFetchSite && normalizedSecFetchSite !== 'same-origin') {
+    return false;
+  }
   if (!originHeader) return true; // Non-CORS same-origin or server health calls checked separately by session proof
   if (!hostHeader) return false;
   try {

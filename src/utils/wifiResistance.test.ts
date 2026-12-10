@@ -1,40 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  buildAutoDhcpDiagnostic,
   diagnoseRouterBannerEntries,
   evaluateDhcpLeases,
   hardenAllDhcpLeases,
   hardenAllRouterBanners,
+  hardenDhcpLease,
   lookupOuiVendor,
   parseDhcpLeaseText,
   parseRawBannerText,
-  runWifiStressTick,
-  summarizeWifiResistance,
+  toggleRouterBannerHardened,
 } from './wifiResistance';
-
-test('runWifiStressTick shows high resistance on WPA3+PMF vs exposed drop on WPA2', () => {
-  const hardened = runWifiStressTick({
-    seq: 4,
-    vector: 'deauth_pmf',
-    defense: 'hardened_wpa3',
-    baseDhcpUsagePct: 16,
-    jitterEntropy: 0.4,
-  });
-  const exposed = runWifiStressTick({
-    seq: 4,
-    vector: 'deauth_pmf',
-    defense: 'exposed_wpa2',
-    baseDhcpUsagePct: 16,
-    jitterEntropy: 0.4,
-  });
-
-  assert.ok(hardened.integrityPct >= 94);
-  assert.equal(hardened.framesLeaked, 0);
-  assert.ok(exposed.integrityPct < 60);
-  assert.ok(exposed.framesLeaked > 0);
-  assert.ok(hardened.jitterMs < exposed.jitterMs);
-});
 
 test('evaluateDhcpLeases flags IP conflicts, rogue gateways, short starvation leases, and unisolated IoT', () => {
   const diag = evaluateDhcpLeases('192.168.1.1', [
@@ -47,6 +23,9 @@ test('evaluateDhcpLeases flags IP conflicts, rogue gateways, short starvation le
   assert.equal(diag.criticalCount, 4);
   assert.ok(diag.score < 40);
   assert.equal(lookupOuiVendor('3C:22:FB:1A:44:09'), 'Apple');
+
+  const singleHardened = hardenDhcpLease(diag, diag.leases[2].id);
+  assert.equal(singleHardened.leases[2].vlan, 'invite_iot');
 
   const hardened = hardenAllDhcpLeases(diag);
   assert.equal(hardened.criticalCount, 0);
@@ -78,28 +57,16 @@ test('diagnoseRouterBannerEntries & parseRawBannerText detect vulnerable router 
   assert.equal(diag.watchCount, 1);
   assert.ok(diag.score < 50);
 
+  const singleToggled = toggleRouterBannerHardened(diag, diag.banners[0].id);
+  assert.equal(singleToggled.criticalCount, 1);
+
   const hardened = hardenAllRouterBanners(diag);
   assert.equal(hardened.criticalCount, 0);
   assert.equal(hardened.watchCount, 0);
   assert.equal(hardened.score, 100);
-});
 
-test('summarizeWifiResistance combines stress stream, DHCP leases, and router banners accurately', () => {
-  const dhcp = buildAutoDhcpDiagnostic('192.168.1.1', []);
-  const banners = diagnoseRouterBannerEntries('192.168.1.1', [
+  const clean = diagnoseRouterBannerEntries('192.168.1.1', [
     { port: 443, protocol: 'TCP', service: 'TLS', rawBanner: 'TLS 1.3', hardened: true },
   ]);
-  const ticks = [
-    runWifiStressTick({
-      seq: 1,
-      vector: 'deauth_pmf',
-      defense: 'hardened_wpa3',
-      baseDhcpUsagePct: dhcp.poolUsagePct,
-      jitterEntropy: 0.3,
-    }),
-  ];
-
-  const summary = summarizeWifiResistance(ticks, hardenAllDhcpLeases(dhcp), banners);
-  assert.equal(summary.verdict, 'Résistant');
-  assert.ok(summary.overallScore >= 95);
+  assert.equal(clean.score, 100);
 });

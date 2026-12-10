@@ -20,10 +20,27 @@ describe('securityTools', () => {
     assert.ok(res.signals.some((s) => s.code === 'URGENCY_PRESSURE'));
   });
 
-  it('scores a clean HTTPS site with zero phishing signals', () => {
+  it('scores a clean HTTPS site with zero phishing signals, including @handles and accented paths', () => {
     const res = inspectUrlAndMessageLocal('https://www.service-public.fr/particuliers', '');
     assert.equal(res.riskScore, 0);
     assert.equal(res.signals.length, 0);
+
+    const ytHandle = inspectUrlAndMessageLocal('https://youtube.com/@channel', '');
+    assert.equal(ytHandle.signals.some((s) => s.code === 'AT_CREDENTIAL_TRICK'), false);
+    assert.equal(ytHandle.riskScore, 0);
+
+    const frenchPath = inspectUrlAndMessageLocal(
+      'https://www.service-public.fr/particuliers/vosdroits/déclaration-sécurité',
+      ''
+    );
+    assert.equal(frenchPath.signals.some((s) => s.code === 'IDN_HOMOGRAPH'), false);
+    assert.equal(frenchPath.riskScore, 0);
+  });
+
+  it('still flags credential @ authority tricks and punycode hostnames', () => {
+    const credTrick = inspectUrlAndMessageLocal('https://apple.com@evil-phish.com/login', '');
+    assert.ok(credTrick.signals.some((s) => s.code === 'AT_CREDENTIAL_TRICK'));
+    assert.ok(credTrick.riskScore >= 45);
   });
 
   it('detects EXIF APP1 and GPS markers inside JPEG binary payload', () => {

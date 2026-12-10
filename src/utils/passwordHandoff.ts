@@ -74,7 +74,7 @@ export function getServiceUrls(serviceName: string): { loginUrl: string; changeU
 
 function escapeCsvCell(value: string, neutralizeFormula = true): string {
   let clean = value.replace(/\r?\n/g, ' ');
-  if (neutralizeFormula && /^[=+\-@]/.test(clean)) {
+  if (neutralizeFormula && (/^[=+\-@\t\r]/.test(clean) || /^ +[=+\-@]/.test(clean))) {
     clean = `'${clean}`;
   }
   return `"${clean.replace(/"/g, '""')}"`;

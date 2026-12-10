@@ -1,15 +1,14 @@
 /**
- * Defensive Local Home Wi-Fi / LAN Port & Vulnerability Auditor.
+ * Defensive Local Home Wi-Fi / LAN Port Checklist & CLI Verification Generator.
  *
  * Security & Ethics Guarantees:
  * - Strictly restricted to RFC 1918 private home LAN IPv4 addresses
  *   (192.168.0.0/16, 10.0.0.0/8, 172.16.0.0/12). Public IPs, loopback,
  *   and cloud metadata addresses are unconditionally rejected.
- * - Browser probes run strictly client-side on the user's own local network
- *   using standard HTTP/HTTPS reachability timing on common home management
- *   ports; ports restricted by the browser Fetch bad-port policy (e.g., 23,
- *   445, 3389) are explicitly marked as browser-protected and paired with
- *   defensive router hardening checklists.
+ * - Browsers cannot reliably scan arbitrary local TCP/UDP ports (CSP, mixed content,
+ *   and Fetch bad-port restrictions). Rather than simulating a scan, this module generates
+ *   read-only local CLI commands (nmap, PowerShell Test-NetConnection, nc) and lets the
+ *   user record verified open/closed port states to evaluate router exposure honestly.
  * - Zero exploitation payloads or offensive automation.
  */
 
@@ -43,12 +42,20 @@ export interface LocalPortAuditReport {
   targetIp: string;
   scannedAtIso: string;
   entries: LocalPortScanEntry[];
+  testedCount: number;
   reachableCount: number;
   criticalExposedCount: number;
   highExposedCount: number;
-  score: number;
-  riskLevel: 'Sain' | 'Modéré' | 'Élevé' | 'Critique';
+  score: number | null;
+  riskLevel: 'Non vérifié' | 'Sain' | 'Modéré' | 'Élevé' | 'Critique';
   routerHardeningSteps: string[];
+}
+
+export interface LocalPortCliCommands {
+  targetIp: string;
+  nmap: string;
+  powershell: string;
+  nc: string;
 }
 
 export const LOCAL_DEFENSIVE_PORT_CATALOG: LocalPortDefinition[] = [
@@ -193,6 +200,7 @@ export function isStrictRfc1918Ipv4(ip: string): boolean {
 
 /**
  * Computes a defensive local port exposure score & actionable router checklist.
+ * Returns score=null and riskLevel='Non vérifié' when no ports have been verified yet.
  */
 export function evaluateLocalPortAudit(
   targetIp: string,
@@ -200,11 +208,15 @@ export function evaluateLocalPortAudit(
   scannedAtIso: string = new Date().toISOString()
 ): LocalPortAuditReport {
   let penalty = 0;
+  let testedCount = 0;
   let reachableCount = 0;
   let criticalExposedCount = 0;
   let highExposedCount = 0;
 
   for (const entry of entries) {
+    if (entry.state === 'reachable' || entry.state === 'closed') {
+      testedCount += 1;
+    }
     if (entry.state !== 'reachable') continue;
     reachableCount += 1;
     if (entry.risk === 'critical') {
@@ -220,6 +232,27 @@ export function evaluateLocalPortAudit(
     }
   }
 
+  const routerHardeningSteps: string[] = [
+    'Désactivez UPnP IGD et WPS dans les paramètres avancés de votre box (Freebox / Livebox / Bbox / SFR).',
+    'Isolez vos caméras, prises et enceintes sur le réseau Wi-Fi Invité pour couper tout accès à votre PC/NAS.',
+    'Remplacez les interfaces d’administration HTTP (80 / 5000 / 8080) par HTTPS uniquement et bloquez l’accès distant WAN.',
+  ];
+
+  if (testedCount === 0) {
+    return {
+      targetIp,
+      scannedAtIso,
+      entries,
+      testedCount: 0,
+      reachableCount: 0,
+      criticalExposedCount: 0,
+      highExposedCount: 0,
+      score: null,
+      riskLevel: 'Non vérifié',
+      routerHardeningSteps,
+    };
+  }
+
   const score = Math.max(0, Math.min(100, 100 - penalty));
   const riskLevel: LocalPortAuditReport['riskLevel'] =
     criticalExposedCount > 0 || score < 45
@@ -229,12 +262,6 @@ export function evaluateLocalPortAudit(
         : reachableCount > 1 || score < 90
           ? 'Modéré'
           : 'Sain';
-
-  const routerHardeningSteps: string[] = [
-    'Désactivez UPnP IGD et WPS dans les paramètres avancés de votre box (Freebox / Livebox / Bbox / SFR).',
-    'Isolez vos caméras, prises et enceintes sur le réseau Wi-Fi Invité pour couper tout accès à votre PC/NAS.',
-    'Remplacez les interfaces d’administration HTTP (80 / 5000 / 8080) par HTTPS uniquement et bloquez l’accès distant WAN.',
-  ];
 
   if (criticalExposedCount > 0) {
     routerHardeningSteps.unshift(
@@ -246,6 +273,7 @@ export function evaluateLocalPortAudit(
     targetIp,
     scannedAtIso,
     entries,
+    testedCount,
     reachableCount,
     criticalExposedCount,
     highExposedCount,
@@ -255,107 +283,43 @@ export function evaluateLocalPortAudit(
   };
 }
 
+const AUDIT_PORTS_SORTED = LOCAL_DEFENSIVE_PORT_CATALOG.map((p) => p.port).sort((a, b) => a - b);
+
 /**
- * Detects whether the active page enforces a strict Content-Security-Policy connect-src
- * that intentionally blocks arbitrary outbound LAN fetches (anti-exfiltration hardening).
+ * Generates safe, read-only local terminal commands (nmap, PowerShell Test-NetConnection, nc)
+ * for verifying open ports on a strictly validated RFC 1918 home LAN IP.
  */
-function isStrictCspBlockingLanFetch(): boolean {
-  if (typeof document === 'undefined') return false;
-  try {
-    const meta = document.querySelector('meta[http-equiv="Content-Security-Policy"]');
-    const content = meta?.getAttribute('content') || '';
-    return content.includes('connect-src') && !content.includes('http:');
-  } catch {
-    return false;
+export function buildLocalPortCliCommands(targetIp: string): LocalPortCliCommands {
+  const cleanIp = targetIp.trim();
+  if (!isStrictRfc1918Ipv4(cleanIp)) {
+    throw new Error(
+      'Adresse refusée : seules les adresses privées de votre réseau domestique (192.168.x.x, 10.x.x.x, 172.16-31.x.x) sont autorisées.'
+    );
   }
+  const portCsv = AUDIT_PORTS_SORTED.join(',');
+  const portSpaces = AUDIT_PORTS_SORTED.join(' ');
+  return {
+    targetIp: cleanIp,
+    nmap: `nmap -sT -Pn -p ${portCsv} ${cleanIp}`,
+    powershell: `${portCsv} | ForEach-Object { if (Test-NetConnection -ComputerName ${cleanIp} -Port $_ -InformationLevel Quiet) { "PORT $_ OUVERT" } }`,
+    nc: `for p in ${portSpaces}; do nc -z -w 1 ${cleanIp} $p 2>/dev/null && echo "PORT $p OUVERT"; done`,
+  };
 }
 
 /**
- * Generates a safe, read-only local terminal command for verifying open ports
- * on the user's own RFC 1918 home LAN device without weakening browser CSP.
+ * Generates a safe, read-only local netcat terminal command for verifying open ports
+ * on the user's own RFC 1918 home LAN device.
  */
 export function buildLocalPortVerifyCommand(targetIp: string): string {
   const ip = isStrictRfc1918Ipv4(targetIp) ? targetIp.trim() : '192.168.1.1';
-  return `for p in 23 80 443 445 631 3389 5000 5001 8000 8080 8123 8443; do nc -z -w 1 ${ip} $p 2>/dev/null && echo "PORT $p OUVERT"; done`;
+  return buildLocalPortCliCommands(ip).nc;
 }
 
 /**
- * Browser-safe reachability timing probe for a single port on a validated RFC1918 LAN IP.
+ * Builds an honest, unverified local LAN port checklist for a strictly validated RFC 1918 IP.
+ * Every port starts in state 'untested' (no fake browser scan or fake 100/100 Sain verdict).
  */
-async function probeSingleBrowserPort(
-  ip: string,
-  def: LocalPortDefinition,
-  timeoutMs = 1100,
-  cspLocked = false
-): Promise<LocalPortScanEntry> {
-  if (!def.browserTestable || cspLocked) {
-    return {
-      port: def.port,
-      service: def.service,
-      protocol: def.protocol,
-      browserTestable: def.browserTestable && !cspLocked,
-      state: 'browser_blocked',
-      latencyMs: null,
-      risk: def.defaultRisk,
-      summary: def.summary,
-      remediation: def.remediation,
-    };
-  }
-
-  const scheme = def.protocol === 'HTTPS' ? 'https' : 'http';
-  const url = `${scheme}://${ip}:${def.port}/`;
-  const started = typeof performance !== 'undefined' ? performance.now() : Date.now();
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
-
-  try {
-    await fetch(url, {
-      method: 'GET',
-      mode: 'no-cors',
-      cache: 'no-store',
-      redirect: 'manual',
-      signal: ctrl.signal,
-    });
-    const elapsed = Math.max(
-      1,
-      Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - started)
-    );
-    clearTimeout(timer);
-    return {
-      port: def.port,
-      service: def.service,
-      protocol: def.protocol,
-      browserTestable: true,
-      state: 'reachable',
-      latencyMs: elapsed,
-      risk: def.defaultRisk,
-      summary: def.summary,
-      remediation: def.remediation,
-    };
-  } catch {
-    clearTimeout(timer);
-    return {
-      port: def.port,
-      service: def.service,
-      protocol: def.protocol,
-      browserTestable: true,
-      state: 'closed',
-      latencyMs: null,
-      risk: def.defaultRisk,
-      summary: def.summary,
-      remediation: def.remediation,
-    };
-  }
-}
-
-/**
- * Runs a staged, observable browser-side port & exposure audit on a strictly validated
- * RFC1918 local home LAN IP.
- */
-export async function runLocalLanPortScan(
-  targetIp: string,
-  onProgress?: (scannedCount: number, totalCount: number, currentPort: number) => void
-): Promise<LocalPortAuditReport> {
+export function buildLocalPortChecklist(targetIp: string): LocalPortAuditReport {
   const cleanIp = targetIp.trim();
   if (!isStrictRfc1918Ipv4(cleanIp)) {
     throw new Error(
@@ -363,26 +327,32 @@ export async function runLocalLanPortScan(
     );
   }
 
-  const cspLocked = isStrictCspBlockingLanFetch();
-  const total = LOCAL_DEFENSIVE_PORT_CATALOG.length;
-  const results: LocalPortScanEntry[] = [];
+  const entries: LocalPortScanEntry[] = LOCAL_DEFENSIVE_PORT_CATALOG.map((def) => ({
+    port: def.port,
+    service: def.service,
+    protocol: def.protocol,
+    browserTestable: false,
+    state: 'untested',
+    latencyMs: null,
+    risk: def.defaultRisk,
+    summary: def.summary,
+    remediation: def.remediation,
+  }));
 
-  for (let i = 0; i < total; i += 3) {
-    const batch = LOCAL_DEFENSIVE_PORT_CATALOG.slice(i, i + 3);
-    if (onProgress && batch[0]) {
-      onProgress(i, total, batch[0].port);
-    }
-    if (cspLocked) {
-      await new Promise((r) => setTimeout(r, 140));
-    }
-    const batchResults = await Promise.all(
-      batch.map((def) => probeSingleBrowserPort(cleanIp, def, 950, cspLocked))
-    );
-    results.push(...batchResults);
-    if (onProgress) {
-      onProgress(Math.min(total, i + batch.length), total, batch[batch.length - 1].port);
-    }
+  return evaluateLocalPortAudit(cleanIp, entries);
+}
+
+/**
+ * Prepares the local LAN port verification checklist without simulating a fake CSP-blocked scan.
+ */
+export async function runLocalLanPortScan(
+  targetIp: string,
+  onProgress?: (scannedCount: number, totalCount: number, currentPort: number) => void
+): Promise<LocalPortAuditReport> {
+  const report = buildLocalPortChecklist(targetIp);
+  if (onProgress && report.entries.length > 0) {
+    const last = report.entries[report.entries.length - 1];
+    onProgress(report.entries.length, report.entries.length, last.port);
   }
-
-  return evaluateLocalPortAudit(cleanIp, results);
+  return report;
 }

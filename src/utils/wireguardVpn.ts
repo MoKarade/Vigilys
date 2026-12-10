@@ -17,7 +17,7 @@ export interface WireGuardKeyPair {
 }
 
 export interface HomeVpnOptions {
-  publicEndpoint: string; // e.g. "vpn.mondomaine.fr" or home public IP
+  publicEndpoint: string; // e.g. "vpn.mondomaine.fr", home public IP, or "[2001:db8::1]:51820"
   listenPort: number; // default 51820
   subnetPrefix: string; // default "10.13.13"
   clientName: string; // e.g. "iPhone-Vigilys"
@@ -25,6 +25,7 @@ export interface HomeVpnOptions {
   dnsChoice: VpnDnsChoice;
   hostTarget: VpnHostTarget;
   enablePresharedKey: boolean;
+  wanInterface?: string; // default "eth0"
 }
 
 export interface HomeVpnBundle {
@@ -190,13 +191,25 @@ export function generateWireGuardPresharedKey(): string {
   return bytesToBase64(randomBytes32());
 }
 
-function sanitizeEndpoint(raw: string): string {
+export function sanitizeEndpoint(raw: string): string {
   const cleaned = raw
     .trim()
     .replace(/^https?:\/\//i, '')
     .split('/')[0]
-    .replace(/[^a-zA-Z0-9.:-]/g, '');
+    .replace(/[^a-zA-Z0-9.:\[\]-]/g, '');
   return cleaned || 'vpn.mondomaine.fr';
+}
+
+function sanitizeWanInterface(raw?: string): string {
+  const cleaned = (raw ?? '').trim().replace(/[^a-zA-Z0-9_.-]/g, '').slice(0, 32);
+  return cleaned || 'eth0';
+}
+
+function formatEndpointWithPort(endpoint: string, port: number): string {
+  if (/^\[[^\]]+\]:\d{1,5}$/.test(endpoint) || /^[^:\[\]]+:\d{1,5}$/.test(endpoint)) {
+    return endpoint;
+  }
+  return `${endpoint}:${port}`;
 }
 
 function sanitizeSubnetPrefix(raw: string): string {
@@ -222,6 +235,8 @@ export function buildHomeVpnBundle(options: HomeVpnOptions): HomeVpnBundle {
   const port = Number.isInteger(options.listenPort) && options.listenPort >= 1024 && options.listenPort <= 65535
     ? options.listenPort
     : 51820;
+  const endpointWithPort = formatEndpointWithPort(endpoint, port);
+  const wanIf = sanitizeWanInterface(options.wanInterface);
   const subnet = sanitizeSubnetPrefix(options.subnetPrefix);
   const clientLabel = (options.clientName || 'Mobile-Vigilys').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32) || 'Mobile-Vigilys';
 
@@ -245,8 +260,8 @@ Address = ${subnet}.1/24
 ListenPort = ${port}
 PrivateKey = ${serverKeys.privateKey}
 SaveConfig = false
-PostUp = sysctl -w net.ipv4.ip_forward=1; iptables -A FORWARD -i %i -j ACCEPT; iptables -t nat -A POSTROUTING -o eth0 -j MASQUERADE
-PostDown = iptables -D FORWARD -i %i -j ACCEPT; iptables -t nat -D POSTROUTING -o eth0 -j MASQUERADE
+PostUp = sysctl -w net.ipv4.ip_forward=1; iptables -A FORWARD -i %i -j ACCEPT; iptables -t nat -A POSTROUTING -o ${wanIf} -j MASQUERADE
+PostDown = iptables -D FORWARD -i %i -j ACCEPT; iptables -t nat -D POSTROUTING -o ${wanIf} -j MASQUERADE
 
 # Client : ${clientLabel}
 [Peer]
@@ -262,7 +277,7 @@ MTU = 1420
 
 [Peer]
 PublicKey = ${serverKeys.publicKey}
-${pskLine}Endpoint = ${endpoint}:${port}
+${pskLine}Endpoint = ${endpointWithPort}
 AllowedIPs = ${allowedIps}
 PersistentKeepalive = 25
 `;

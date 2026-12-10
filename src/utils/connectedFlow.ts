@@ -114,8 +114,8 @@ export function buildConnectedCircuit(input: ConnectedCircuitInput): {
       : ipDnsRisk === 'watch'
         ? 'Variation IP'
         : ipDnsChecked
-          ? 'DoH actif'
-          : '6 relais prêts';
+          ? 'DoH joignable'
+          : 'Vérification locale';
 
   const breachesStatus: CircuitNodeStatus =
     summary.criticalAlerts > 0
@@ -154,7 +154,7 @@ export function buildConnectedCircuit(input: ConnectedCircuitInput): {
     },
     {
       id: 'network',
-      label: 'Tunnel & IP',
+      label: 'Réseau & IP',
       shortMetric: networkMetric,
       status: networkStatus,
       score: ipDnsRisk === 'safe' ? 96 : ipDnsRisk === 'watch' ? 62 : ipDnsRisk === 'alert' ? 25 : null,
@@ -190,7 +190,7 @@ export function buildConnectedCircuit(input: ConnectedCircuitInput): {
       id: 'vault-network',
       from: 'vault',
       to: 'network',
-      label: 'Tunnel AES-256',
+      label: 'Vérification locale',
       status: worstStatus(byId.vault.status, byId.network.status),
     },
     {
@@ -230,8 +230,8 @@ export function getContextualFlowLinks(
   }
   if (activeSection === 'journal') {
     return {
-      prev: { label: 'Accès & Appareils', detail: 'Autorisations actives', targetSection: 'control' },
-      next: { label: 'Tunnel & Relais', detail: 'Vitesse & fuite DNS', targetSection: 'tools', targetTool: 'network' },
+      prev: { label: 'Accès & Appareils', detail: 'Suivi manuel des accès', targetSection: 'control' },
+      next: { label: 'Réseau & IP', detail: 'Fuite DNS, WebRTC & Wi-Fi', targetSection: 'tools', targetTool: 'network' },
     };
   }
   if (activeSection === 'tools') {
@@ -244,22 +244,40 @@ export function getContextualFlowLinks(
     if (activeTool === 'vault') {
       return {
         prev: { label: 'Mots de passe', detail: 'Robustesse & générateur', targetSection: 'tools', targetTool: 'passwords' },
-        next: { label: 'Tunnel & Relais', detail: 'Latence 6 pays & DNS', targetSection: 'tools', targetTool: 'network' },
+        next: { label: 'Anti-Phishing', detail: 'Vérifier un lien ou SMS', targetSection: 'tools', targetTool: 'phishing' },
+      };
+    }
+    if (activeTool === 'phishing') {
+      return {
+        prev: { label: 'Coffre-fort', detail: 'Clés & sauvegardes', targetSection: 'tools', targetTool: 'vault' },
+        next: { label: 'Réseau & IP', detail: 'Fuite DNS, WebRTC & Wi-Fi', targetSection: 'tools', targetTool: 'network' },
       };
     }
     if (activeTool === 'network') {
       return {
-        prev: { label: 'Coffre-fort', detail: 'Clés & sauvegardes', targetSection: 'tools', targetTool: 'vault' },
-        next: { label: 'Fuites & Alertes', detail: 'Veille Dark Web', targetSection: 'journal' },
+        prev: { label: 'Anti-Phishing', detail: 'Vérifier un lien ou SMS', targetSection: 'tools', targetTool: 'phishing' },
+        next: { label: 'Fichiers & EXIF', detail: 'Empreinte SHA-256 & métadonnées', targetSection: 'tools', targetTool: 'files' },
+      };
+    }
+    if (activeTool === 'files') {
+      return {
+        prev: { label: 'Réseau & IP', detail: 'Fuite DNS, WebRTC & Wi-Fi', targetSection: 'tools', targetTool: 'network' },
+        next: { label: 'Vie privée & RGPD', detail: 'Courtiers & réseaux sociaux', targetSection: 'tools', targetTool: 'privacy' },
+      };
+    }
+    if (activeTool === 'privacy') {
+      return {
+        prev: { label: 'Fichiers & EXIF', detail: 'Empreinte SHA-256 & métadonnées', targetSection: 'tools', targetTool: 'files' },
+        next: { label: 'Fuites & Alertes', detail: 'Veille & journal', targetSection: 'journal' },
       };
     }
     return {
       prev: { label: 'Accueil', detail: 'Circuit global', targetSection: 'overview' },
-      next: { label: 'Tunnel & Relais', detail: 'Latence 6 pays & DNS', targetSection: 'tools', targetTool: 'network' },
+      next: { label: 'Réseau & IP', detail: 'Fuite DNS, WebRTC & Wi-Fi', targetSection: 'tools', targetTool: 'network' },
     };
   }
   return {
     prev: { label: 'Comptes', detail: 'Services & emails', targetSection: 'connect' },
-    next: { label: 'Tunnel & Relais', detail: 'Latence 6 pays', targetSection: 'tools', targetTool: 'network' },
+    next: { label: 'Réseau & IP', detail: 'Fuite DNS & WebRTC', targetSection: 'tools', targetTool: 'network' },
   };
 }

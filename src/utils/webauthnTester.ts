@@ -6,6 +6,11 @@
  * (anti-phishing / anti-AiTM), and validates hardware user presence & verification flags.
  */
 
+import {
+  verifyWebAuthnEcdsaP256Signature,
+  type HardwareKeyRecord,
+} from './hardening';
+
 export interface ParsedAuthenticatorData {
   rpIdHashHex: string;
   flagsByte: number;
@@ -31,11 +36,13 @@ export interface WebAuthnAssertionAudit {
   credentialIdShort: string;
   expectedOrigin: string;
   expectedRpId: string;
+  typeMatched: boolean;
   challengeMatched: boolean;
   originMatched: boolean;
   rpIdHashMatched: boolean;
   userPresent: boolean;
   userVerified: boolean;
+  signatureVerified: boolean;
   hardwareBoundProof: boolean;
   signatureByteLength: number;
   signCount: number;
@@ -153,6 +160,7 @@ export async function auditWebAuthnAssertion(params: {
   expectedChallengeBytes: Uint8Array;
   expectedOrigin: string;
   expectedRpId: string;
+  publicKeySpkiBase64?: string;
 }): Promise<WebAuthnAssertionAudit> {
   const authData = parseAuthenticatorData(params.authenticatorDataBytes);
   const clientData = parseClientDataJson(params.clientDataJsonBytes);
@@ -160,27 +168,46 @@ export async function auditWebAuthnAssertion(params: {
   const expectedChallengeB64Url = bytesToBase64Url(params.expectedChallengeBytes);
   const expectedRpIdHash = await computeRpIdHashHex(params.expectedRpId);
 
+  const typeMatched = clientData.type === 'webauthn.get';
   const challengeMatched = clientData.challenge === expectedChallengeB64Url;
   const originMatched = clientData.origin === params.expectedOrigin && !clientData.crossOrigin;
   const rpIdHashMatched = authData.rpIdHashHex === expectedRpIdHash;
   const signatureValidShape = params.signatureBytes.length >= 32;
 
-  const hardwareBoundProof =
-    challengeMatched && originMatched && rpIdHashMatched && authData.userPresent && signatureValidShape;
+  const hasSpkiKey = Boolean(params.publicKeySpkiBase64 && params.publicKeySpkiBase64.trim());
+  const signatureVerified = hasSpkiKey
+    ? await verifyWebAuthnEcdsaP256Signature(
+        params.publicKeySpkiBase64!,
+        params.authenticatorDataBytes,
+        params.clientDataJsonBytes,
+        params.signatureBytes
+      )
+    : false;
 
-  const verdict: WebAuthnAssertionAudit['verdict'] =
-    hardwareBoundProof && authData.userVerified
+  const hardwareBoundProof =
+    typeMatched &&
+    challengeMatched &&
+    originMatched &&
+    rpIdHashMatched &&
+    authData.userPresent &&
+    (hasSpkiKey ? signatureVerified : signatureValidShape);
+
+  const verdict: WebAuthnAssertionAudit['verdict'] = !hardwareBoundProof
+    ? 'failed'
+    : signatureVerified && authData.userVerified
       ? 'verified_hardware'
-      : hardwareBoundProof
-        ? 'verified_presence'
-        : 'failed';
+      : 'verified_presence';
 
   const summaryFr =
     verdict === 'verified_hardware'
-      ? 'Chiffrement matériel FIDO2 validé avec vérification utilisateur (UV) et liaison cryptographique d’origine anti-phishing.'
+      ? 'Signature ECDSA P-256 vérifiée par Web Crypto avec vérification utilisateur (UV) et liaison d’origine anti-phishing.'
       : verdict === 'verified_presence'
-        ? 'Signature matérielle FIDO2 validée avec présence physique (UP) et origine verrouillée contre le phishing AiTM.'
-        : 'Échec de validation cryptographique : le défi, l’origine ou le hash RP ID ne correspond pas.';
+        ? signatureVerified
+          ? 'Signature ECDSA P-256 vérifiée avec présence physique (UP) et origine verrouillée contre le phishing AiTM.'
+          : 'Présence physique (UP) et liaison d’origine vérifiées (vérification cryptographique de signature non exécutée : aucune clé publique SPKI enregistrée).'
+        : hasSpkiKey && !signatureVerified
+          ? 'Échec de vérification cryptographique : la signature ECDSA P-256 ne correspond pas à la clé publique enregistrée.'
+          : 'Échec de validation cryptographique : le type, le défi, l’origine ou le hash RP ID ne correspond pas.';
 
   const idShort =
     params.credentialIdBase64.length > 16
@@ -192,11 +219,13 @@ export async function auditWebAuthnAssertion(params: {
     credentialIdShort: idShort,
     expectedOrigin: params.expectedOrigin,
     expectedRpId: params.expectedRpId,
+    typeMatched,
     challengeMatched,
     originMatched,
     rpIdHashMatched,
     userPresent: authData.userPresent,
     userVerified: authData.userVerified,
+    signatureVerified,
     hardwareBoundProof,
     signatureByteLength: params.signatureBytes.length,
     signCount: authData.signCount,
@@ -212,7 +241,8 @@ export async function auditWebAuthnAssertion(params: {
  * against one or more registered credential IDs (or discoverable resident keys).
  */
 export async function runLiveHardwareKeyChallengeTest(
-  allowCredentialIdsBase64: string[]
+  allowCredentialIdsBase64: string[],
+  allowedKeys?: HardwareKeyRecord[]
 ): Promise<{ audit: WebAuthnAssertionAudit | null; error?: string }> {
   if (
     typeof window === 'undefined' ||
@@ -252,7 +282,11 @@ export async function runLiveHardwareKeyChallengeTest(
     }
 
     const resp = assertion.response as AuthenticatorAssertionResponse;
-    const credIdB64 = bytesToBase64Url(new Uint8Array(assertion.rawId));
+    const credIdBytes = new Uint8Array(assertion.rawId);
+    const credIdB64 = bytesToBase64Url(credIdBytes);
+    const matchedKey = (allowedKeys ?? []).find(
+      (k) => bytesToBase64Url(base64UrlToBytes(k.credentialIdBase64)) === credIdB64
+    );
 
     const audit = await auditWebAuthnAssertion({
       credentialIdBase64: credIdB64,
@@ -262,6 +296,7 @@ export async function runLiveHardwareKeyChallengeTest(
       expectedChallengeBytes: challenge,
       expectedOrigin: window.location.origin,
       expectedRpId: window.location.hostname || 'localhost',
+      publicKeySpkiBase64: matchedKey?.publicKeyBase64,
     });
 
     return { audit };

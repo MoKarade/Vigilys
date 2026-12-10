@@ -85,12 +85,32 @@ test('buildConnectedCircuit propagates live alert status across connected fibers
   assert.equal(accountsVaultLink.status, 'good');
 });
 
-test('getContextualFlowLinks returns seamless next and previous steps across hubs', () => {
+test('getContextualFlowLinks returns seamless next and previous steps across hubs and 6 flat tools', () => {
   const fromConnect = getContextualFlowLinks('connect');
   assert.equal(fromConnect.prev.targetSection, 'overview');
   assert.equal(fromConnect.next.targetSection, 'control');
 
+  const fromPasswords = getContextualFlowLinks('tools', 'passwords');
+  assert.equal(fromPasswords.prev.targetSection, 'connect');
+  assert.equal(fromPasswords.next.targetTool, 'vault');
+
+  const fromVault = getContextualFlowLinks('tools', 'vault');
+  assert.equal(fromVault.prev.targetTool, 'passwords');
+  assert.equal(fromVault.next.targetTool, 'phishing');
+
+  const fromPhishing = getContextualFlowLinks('tools', 'phishing');
+  assert.equal(fromPhishing.prev.targetTool, 'vault');
+  assert.equal(fromPhishing.next.targetTool, 'network');
+
   const fromNetwork = getContextualFlowLinks('tools', 'network');
-  assert.equal(fromNetwork.prev.targetTool, 'vault');
-  assert.equal(fromNetwork.next.targetSection, 'journal');
+  assert.equal(fromNetwork.prev.targetTool, 'phishing');
+  assert.equal(fromNetwork.next.targetTool, 'files');
+
+  const fromFiles = getContextualFlowLinks('tools', 'files');
+  assert.equal(fromFiles.prev.targetTool, 'network');
+  assert.equal(fromFiles.next.targetTool, 'privacy');
+
+  const fromPrivacy = getContextualFlowLinks('tools', 'privacy');
+  assert.equal(fromPrivacy.prev.targetTool, 'files');
+  assert.equal(fromPrivacy.next.targetSection, 'journal');
 });

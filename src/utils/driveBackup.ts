@@ -177,6 +177,20 @@ export async function decryptBackupEnvelope(
 // Google Drive REST API v3 Integration (drive.file scope — strictly app-owned)
 // ============================================================================
 
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit = {},
+  timeoutMs = 12_000
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function ensureVigilysBackupFolder(
   accessToken: string
 ): Promise<{ folderId: string | null; authError?: boolean; error?: string }> {
@@ -184,7 +198,7 @@ export async function ensureVigilysBackupFolder(
     const q = encodeURIComponent(
       `mimeType='application/vnd.google-apps.folder' and name='${DRIVE_BACKUP_FOLDER_NAME}' and trashed=false`
     );
-    const searchRes = await fetch(
+    const searchRes = await fetchWithTimeout(
       `https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id,name)&pageSize=5`,
       {
         headers: { Authorization: `Bearer ${accessToken}` },
@@ -209,7 +223,7 @@ export async function ensureVigilysBackupFolder(
       return { folderId: existingId };
     }
 
-    const createRes = await fetch('https://www.googleapis.com/drive/v3/files?fields=id,name', {
+    const createRes = await fetchWithTimeout('https://www.googleapis.com/drive/v3/files?fields=id,name', {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${accessToken}`,
@@ -274,7 +288,7 @@ export async function uploadEncryptedBackupToDrive(
       `--${boundary}--`,
     ].join('\r\n');
 
-    const res = await fetch(
+    const res = await fetchWithTimeout(
       'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,modifiedTime,size',
       {
         method: 'POST',
@@ -320,7 +334,7 @@ export async function listDriveBackups(
     const q = encodeURIComponent(
       "name contains 'vigilys-backup-' and mimeType='application/json' and trashed=false"
     );
-    const res = await fetch(
+    const res = await fetchWithTimeout(
       `https://www.googleapis.com/drive/v3/files?q=${q}&orderBy=modifiedTime desc&pageSize=12&fields=files(id,name,modifiedTime,size)`,
       {
         headers: { Authorization: `Bearer ${accessToken}` },
@@ -361,7 +375,7 @@ export async function downloadDriveBackup(
   error?: string;
 }> {
   try {
-    const res = await fetch(
+    const res = await fetchWithTimeout(
       `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media`,
       {
         headers: { Authorization: `Bearer ${accessToken}` },

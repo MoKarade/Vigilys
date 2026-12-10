@@ -87,6 +87,7 @@ test('buildSignedIncidentReport generates timestamped French legal report with 6
   assert.equal(sha256Hex.length, 64);
   assert.match(sha256Hex, /^[0-9a-f]{64}$/);
   assert.ok(reportText.includes('Téléphone volé dans le métro ligne 1'));
+  assert.ok(reportText.includes('EMPREINTE SHA-256 INFORMATIVE'));
   assert.ok(reportText.includes(`SHA-256 : ${sha256Hex}`));
   assert.ok(reportText.includes('[X]'));
 });

@@ -63,3 +63,31 @@ test('buildOfflineEmergencyKitText includes recovery links and never embeds a ra
   assert.ok(sheet.includes('cybermalveillance.gouv.fr'));
   assert.ok(sheet.includes('À ÉCRIRE UNIQUEMENT AU STYLO'));
 });
+
+test('Shamir GF(256) supports threshold >= 10, legacy VG-S<k><n> shares, and zero top polynomial coefficients', () => {
+  const secret = 'High-Threshold-Shamir-Secret-2026!';
+  const shares = splitSecretShamir(secret, 12, 10);
+  assert.equal(shares.length, 12);
+  assert.ok(shares[0].code.startsWith('VG-S10-12-1-'));
+
+  assert.throws(() => reconstructSecretShamir(shares.slice(0, 9).map((s) => s.code)), /Seuil insuffisant/);
+  assert.equal(reconstructSecretShamir(shares.slice(2, 12).map((s) => s.code)), secret);
+
+  // Legacy VG-S23-<i>-<hex>-<crc4> format must remain 100% reconstructible
+  const modern23 = splitSecretShamir('LegacyCompatSecret', 3, 2);
+  const legacy23 = modern23.map((s) => s.code.replace(/^VG-S2-3-/, 'VG-S23-'));
+  assert.equal(reconstructSecretShamir([legacy23[0], legacy23[2]]), 'LegacyCompatSecret');
+
+  // Verify uniform coefficient sampling allows a_{k-1} = 0 without breaking reconstruction
+  const origGetRandomValues = globalThis.crypto.getRandomValues.bind(globalThis.crypto);
+  (globalThis.crypto as { getRandomValues: <T extends ArrayBufferView>(arr: T) => T }).getRandomValues = (arr) => {
+    new Uint8Array(arr.buffer, arr.byteOffset, arr.byteLength).fill(0);
+    return arr;
+  };
+  try {
+    const zeroCoeffShares = splitSecretShamir('ZeroPolyTest', 3, 2);
+    assert.equal(reconstructSecretShamir([zeroCoeffShares[0].code, zeroCoeffShares[2].code]), 'ZeroPolyTest');
+  } finally {
+    (globalThis.crypto as { getRandomValues: <T extends ArrayBufferView>(arr: T) => T }).getRandomValues = origGetRandomValues;
+  }
+});
