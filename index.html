@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="fr" class="dark">
+<html lang="fr">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -20,6 +20,17 @@
       http-equiv="Content-Security-Policy"
       content="default-src 'self'; script-src 'self' 'unsafe-inline' https://apis.google.com https://accounts.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https://lh3.googleusercontent.com https://*.googleusercontent.com; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://api.pwnedpasswords.com https://cloudflare-dns.com https://dns.google; frame-src 'self' https://*.firebaseapp.com https://accounts.google.com; object-src 'none'; base-uri 'self'; form-action 'self';"
     />
+    <script>
+      try {
+        var t = localStorage.getItem('vigilys_theme_v1');
+        if (t !== 'light' && t !== 'dark') {
+          t = window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+        }
+        document.documentElement.classList.toggle('dark', t === 'dark');
+      } catch (e) {
+        document.documentElement.classList.add('dark');
+      }
+    </script>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -27,7 +38,7 @@
       rel="stylesheet"
     />
   </head>
-  <body class="bg-[#0E0D0C] text-[#F2EFE9] antialiased selection:bg-[#38C693]/20 selection:text-[#38C693]">
+  <body class="bg-[#F6F4EF] text-[#1B1917] dark:bg-[#0E0D0C] dark:text-[#F2EFE9] antialiased selection:bg-[#0F7A57]/20 selection:text-[#0F7A57] dark:selection:bg-[#38C693]/20 dark:selection:text-[#38C693]">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 300" fill="none" role="img" aria-label="Emblème protecteur Vigilys">
+  <defs>
+    <radialGradient id="vgHalo" cx="50%" cy="48%" r="48%">
+      <stop offset="0%" stop-color="#38C693" stop-opacity="0.22" />
+      <stop offset="65%" stop-color="#0F7A57" stop-opacity="0.06" />
+      <stop offset="100%" stop-color="#0F7A57" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="vgPebble" x1="120" y1="64" x2="240" y2="236" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#282521" />
+      <stop offset="55%" stop-color="#191714" />
+      <stop offset="100%" stop-color="#11100E" />
+    </linearGradient>
+    <linearGradient id="vgRim" x1="115" y1="62" x2="245" y2="238" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38C693" stop-opacity="0.65" />
+      <stop offset="50%" stop-color="#8E877C" stop-opacity="0.28" />
+      <stop offset="100%" stop-color="#38C693" stop-opacity="0.45" />
+    </linearGradient>
+  </defs>
+  <circle cx="180" cy="150" r="136" fill="url(#vgHalo)" />
+  <circle cx="180" cy="150" r="112" stroke="#38C693" stroke-opacity="0.18" stroke-width="1" stroke-dasharray="4 7" />
+  <circle cx="180" cy="150" r="88" stroke="#8E877C" stroke-opacity="0.22" stroke-width="1" />
+  <path
+    d="M180 62C206 78 232 82 246 86C248 148 228 202 180 236C132 202 112 148 114 86C128 82 154 78 180 62Z"
+    fill="url(#vgPebble)"
+    stroke="url(#vgRim)"
+    stroke-width="2"
+  />
+  <path
+    d="M180 86C198 97 216 100 226 103C227 146 213 184 180 209C147 184 133 146 134 103C144 100 162 97 180 86Z"
+    fill="#38C693"
+    fill-opacity="0.07"
+    stroke="#38C693"
+    stroke-opacity="0.28"
+    stroke-width="1"
+  />
+  <path
+    d="M161 149L174 162L201 133"
+    stroke="#38C693"
+    stroke-width="4.5"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+  <circle cx="180" cy="40" r="3" fill="#38C693" fill-opacity="0.7" />
+  <circle cx="288" cy="150" r="2.5" fill="#38C693" fill-opacity="0.5" />
+  <circle cx="72" cy="150" r="2.5" fill="#38C693" fill-opacity="0.5" />
+</svg>

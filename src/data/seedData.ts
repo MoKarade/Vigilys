@@ -10,7 +10,7 @@ export const LOCAL_OWNER_ID = 'local_device';
 export const DEMO_OWNER_ID = LOCAL_OWNER_ID;
 
 export const HUMAN_SHIELD_IMAGE = new URL(
-  '../assets/images/human_shield_emblem_1796835567442.jpg',
+  '../assets/images/human_shield_emblem.svg',
   import.meta.url
 ).href;
 

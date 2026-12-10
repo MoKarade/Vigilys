@@ -7,10 +7,44 @@
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
+:root {
+  color-scheme: light dark;
+  --bg-canvas: #F6F4EF;
+  --bg-surface: #FFFFFF;
+  --bg-elevated: #EFECE5;
+  --border-subtle: #E2DDD3;
+  --border-strong: #CCC4B6;
+  --text-primary: #1B1917;
+  --text-secondary: #4D473F;
+  --text-muted: #5F584F;
+  --accent: #0F7A57;
+  --accent-hover: #0B6346;
+  --accent-contrast: #FFFFFF;
+  --danger: #B93822;
+}
+
+.dark {
+  color-scheme: dark;
+  --bg-canvas: #0E0D0C;
+  --bg-surface: #161513;
+  --bg-elevated: #1F1D1A;
+  --border-subtle: #24211D;
+  --border-strong: #3A352E;
+  --text-primary: #F2EFE9;
+  --text-secondary: #CFC8BC;
+  --text-muted: #9E968A;
+  --accent: #38C693;
+  --accent-hover: #49D3A2;
+  --accent-contrast: #0E0D0C;
+  --danger: #E05A47;
+}
+
 @layer base {
   html {
     font-family: var(--font-sans);
     scroll-behavior: smooth;
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
   }
 
   h1, h2, h3 {
@@ -296,6 +330,15 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+
   .vigilys-flow-dash,
   .vigilys-flow-dash-active,
   .vigilys-dash-silk,

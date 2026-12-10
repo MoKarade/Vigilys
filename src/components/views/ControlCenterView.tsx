@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Ban,
   Calendar,
@@ -39,6 +39,7 @@ import {
 } from '../../utils/controlCenter';
 import { PROOF_TYPE_LABELS_FR } from '../../utils/gmailSecurityProof';
 import type { GoogleServiceId } from '../../utils/googleWorkspace';
+import { getOfficialPlatformRevocationUrl } from '../../utils/platformDirectory';
 import { VisualRing } from '../VisualRing';
 
 interface ControlCenterViewProps {
@@ -46,6 +47,11 @@ interface ControlCenterViewProps {
 }
 
 type ControlTab = 'permissions' | 'devices';
+
+const CONTROL_TABS: Array<{ id: ControlTab; label: string }> = [
+  { id: 'permissions', label: 'Autorisations & Preuves' },
+  { id: 'devices', label: 'Appareils & sessions' },
+];
 
 const GOOGLE_ICONS: Record<GoogleServiceId, React.ComponentType<{ className?: string }>> = {
   gmail: Mail,
@@ -92,11 +98,11 @@ function ToggleSwitch({
       aria-label={label}
       onClick={onChange}
       className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
-        checked ? 'bg-[#38C693]' : 'bg-[#2E2A25]'
+        checked ? 'bg-[var(--accent)]' : 'bg-[var(--border-strong)]'
       }`}
     >
       <span
-        className={`inline-block h-4 w-4 transform rounded-full bg-[#0E0D0C] transition-transform ${
+        className={`inline-block h-4 w-4 transform rounded-full bg-[var(--bg-surface)] transition-transform ${
           checked ? 'translate-x-6' : 'translate-x-1'
         }`}
       />
@@ -108,17 +114,18 @@ export function ControlCenterView({ onNavigate }: ControlCenterViewProps) {
   const {
     profile,
     services,
+    isCloudConnected,
     googleServices,
     googleWorkspaceConnected,
     auditingGoogleServices,
     signInWithGoogle,
+    requestGoogleWorkspaceAccess,
     monitoringSettings,
     updateMonitoringSettings,
     updateExtensionConfig,
     radioSilence,
     deactivateRadioSilence,
     revokedGoogleScopes,
-    toggleGoogleScopeAccess,
     revokeAllGoogleAccess,
     managedAppAccess,
     addManagedAppAccess,
@@ -146,13 +153,30 @@ export function ControlCenterView({ onNavigate }: ControlCenterViewProps) {
   const [expandedDeviceId, setExpandedDeviceId] = useState<string | null>(null);
   const [showAddApp, setShowAddApp] = useState(false);
   const [showAddDevice, setShowAddDevice] = useState(false);
+  const [wifiIotCount, setWifiIotCount] = useState<number>(() => loadWifiDevicesCount());
+  const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
   const [newAppName, setNewAppName] = useState('');
   const [newAppCategory, setNewAppCategory] = useState('Social');
   const [newDevName, setNewDevName] = useState('');
   const [newDevOs, setNewDevOs] = useState('');
 
-  const wifiIotCount = useMemo(() => loadWifiDevicesCount(), []);
+  // Reactive Wi-Fi / IoT device counter on mount, focus, and storage updates
+  useEffect(() => {
+    const syncWifiCount = () => setWifiIotCount(loadWifiDevicesCount());
+    syncWifiCount();
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === 'vigilys_wifi_devices_v1' || e.key === null) {
+        syncWifiCount();
+      }
+    };
+    window.addEventListener('focus', syncWifiCount);
+    window.addEventListener('storage', onStorage);
+    return () => {
+      window.removeEventListener('focus', syncWifiCount);
+      window.removeEventListener('storage', onStorage);
+    };
+  }, []);
 
   const refreshBrowserSensors = async () => {
     setRefreshingSensors(true);
@@ -192,6 +216,18 @@ export function ControlCenterView({ onNavigate }: ControlCenterViewProps) {
     [managedDevices, managedAppAccess, connectedGoogleCount, revokedGoogleScopes, googleServices]
   );
 
+  // Merge services from "Mes comptes" that are not yet tracked in managedAppAccess
+  const unlinkedServices = useMemo(
+    () =>
+      services.filter(
+        (s) =>
+          !managedAppAccess.some(
+            (a) => a.appName.trim().toLowerCase() === s.name.trim().toLowerCase()
+          )
+      ),
+    [services, managedAppAccess]
+  );
+
   const knownAppNames = useMemo(() => {
     const names = new Set<string>(['Vigilys']);
     if (googleWorkspaceConnected) names.add('Google Workspace');
@@ -199,6 +235,20 @@ export function ControlCenterView({ onNavigate }: ControlCenterViewProps) {
     for (const a of managedAppAccess) names.add(a.appName);
     return Array.from(names).slice(0, 10);
   }, [googleWorkspaceConnected, managedAppAccess, services]);
+
+  const handleTabKeyDown = (
+    event: React.KeyboardEvent<HTMLButtonElement>,
+    idx: number
+  ) => {
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+    event.preventDefault();
+    const nextIdx =
+      event.key === 'ArrowRight'
+        ? (idx + 1) % CONTROL_TABS.length
+        : (idx - 1 + CONTROL_TABS.length) % CONTROL_TABS.length;
+    setTab(CONTROL_TABS[nextIdx].id);
+    tabRefs.current[nextIdx]?.focus();
+  };
 
   const handleAddApp = (e: React.FormEvent) => {
     e.preventDefault();
@@ -211,7 +261,12 @@ export function ControlCenterView({ onNavigate }: ControlCenterViewProps) {
   const handleAddDevice = (e: React.FormEvent) => {
     e.preventDefault();
     if (!newDevName.trim()) return;
-    addManagedDevice(newDevName.trim(), 'laptop', newDevOs.trim() || 'Appareil personnel', 'Session active');
+    addManagedDevice(
+      newDevName.trim(),
+      'laptop',
+      newDevOs.trim() || 'Appareil personnel',
+      'Session enregistrée'
+    );
     setNewDevName('');
     setNewDevOs('');
     setShowAddDevice(false);
@@ -222,13 +277,13 @@ export function ControlCenterView({ onNavigate }: ControlCenterViewProps) {
   ).length;
 
   return (
-    <div className="divide-y divide-[#221F1B]">
-      {/* FOCAL ANCHOR: Visual Radio Silence Radar & Status */}
+    <div className="divide-y divide-[var(--border-subtle)]">
+      {/* FOCAL ANCHOR: Radio Silence Status */}
       <section
         aria-label="Mode Silence Radio"
         className={`pb-7 transition-colors ${
           radioSilence.active
-            ? 'bg-gradient-to-r from-[#E05A47]/[0.10] via-transparent to-transparent'
+            ? 'bg-gradient-to-r from-[#B93822]/[0.08] dark:from-[#E05A47]/[0.10] via-transparent to-transparent rounded-2xl p-4'
             : ''
         }`}
       >
@@ -243,7 +298,11 @@ export function ControlCenterView({ onNavigate }: ControlCenterViewProps) {
                   fill="none"
                   strokeWidth="1.5"
                   strokeDasharray={radioSilence.active ? undefined : '3 5'}
-                  className={radioSilence.active ? 'stroke-[#E05A47]/40' : 'stroke-[#38C693]/25'}
+                  className={
+                    radioSilence.active
+                      ? 'stroke-[var(--danger)]/40'
+                      : 'stroke-[var(--accent)]/30'
+                  }
                 />
                 <circle
                   cx="50"
@@ -251,30 +310,38 @@ export function ControlCenterView({ onNavigate }: ControlCenterViewProps) {
                   r="34"
                   fill="none"
                   strokeWidth="1.5"
-                  className={radioSilence.active ? 'stroke-[#E05A47]/70' : 'stroke-[#38C693]/45'}
+                  className={
+                    radioSilence.active
+                      ? 'stroke-[var(--danger)]/70'
+                      : 'stroke-[var(--accent)]/50'
+                  }
                 />
                 <circle
                   cx="50"
                   cy="50"
                   r="22"
-                  className={radioSilence.active ? 'fill-[#E05A47]/15' : 'fill-[#38C693]/12'}
+                  className={
+                    radioSilence.active
+                      ? 'fill-[#B93822]/15 dark:fill-[#E05A47]/15'
+                      : 'fill-[#0F7A57]/12 dark:fill-[#38C693]/12'
+                  }
                 />
               </svg>
               {radioSilence.active ? (
-                <WifiOff className="w-6 h-6 absolute text-[#E05A47]" aria-hidden="true" />
+                <WifiOff className="w-6 h-6 absolute text-[var(--danger)]" aria-hidden="true" />
               ) : (
-                <Radio className="w-6 h-6 absolute text-[#38C693]" aria-hidden="true" />
+                <Radio className="w-6 h-6 absolute text-[var(--accent)]" aria-hidden="true" />
               )}
             </div>
 
             <div className="space-y-1.5">
-              <h1 className="font-display text-2xl sm:text-3xl font-medium text-[#F2EFE9]">
-                {radioSilence.active ? 'Silence Radio actif' : 'Centre de contrôle'}
+              <h1 className="font-display text-2xl sm:text-3xl font-medium text-[var(--text-primary)]">
+                {radioSilence.active ? 'Silence Radio actif' : 'Accès & Appareils'}
               </h1>
-              <p className="text-xs font-mono tabular-nums text-[#9B9488]">
+              <p className="text-xs font-mono tabular-nums text-[var(--text-muted)]">
                 {radioSilence.active && radioSilence.receipt
                   ? `Coupé à ${radioSilence.receipt.activatedAt} · ${radioSilence.receipt.revokedDevicesCount} sessions · ${radioSilence.receipt.revokedAppsCount} apps · RAM purgée`
-                  : `${stats.totalActivePermissions} accès actifs · ${stats.activeDevices} appareil${stats.activeDevices > 1 ? 's' : ''} · ${connectedGoogleCount}/5 Google`}
+                  : `${stats.totalActivePermissions} accès suivis · ${stats.activeDevices} appareil${stats.activeDevices > 1 ? 's' : ''} · ${connectedGoogleCount}/5 Google`}
               </p>
             </div>
           </div>
@@ -284,7 +351,7 @@ export function ControlCenterView({ onNavigate }: ControlCenterViewProps) {
               <button
                 type="button"
                 onClick={deactivateRadioSilence}
-                className="inline-flex items-center gap-2 px-6 py-3 rounded-full text-sm font-semibold bg-[#38C693] hover:bg-[#49D3A2] text-[#0E0D0C] transition-colors cursor-pointer"
+                className="inline-flex items-center gap-2 px-6 py-3 rounded-full text-sm font-semibold bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-contrast)] transition-colors cursor-pointer"
               >
                 <ShieldCheck className="w-4 h-4" aria-hidden="true" />
                 <span>Rétablir les connexions</span>
@@ -294,69 +361,69 @@ export function ControlCenterView({ onNavigate }: ControlCenterViewProps) {
         </div>
       </section>
 
-      {/* Clean Minimal Underline Tabs */}
+      {/* Clean Minimal Underline Tabs with Arrow Navigation */}
       <div
         role="tablist"
-        aria-label="Sections du centre de contrôle"
+        aria-label="Sections accès et appareils"
         className="flex items-center gap-8 pt-5 px-1"
       >
-        <button
-          type="button"
-          role="tab"
-          aria-selected={tab === 'permissions'}
-          onClick={() => setTab('permissions')}
-          className={`relative pb-3 text-sm font-medium transition-colors cursor-pointer ${
-            tab === 'permissions' ? 'text-[#F2EFE9]' : 'text-[#8E877C] hover:text-[#F2EFE9]'
-          }`}
-        >
-          <span>Autorisations &amp; Preuves</span>
-          <span className="ml-2 font-mono text-xs tabular-nums text-[#8E877C]">
-            {stats.totalActivePermissions}
-          </span>
-          {tab === 'permissions' && (
-            <span
-              aria-hidden="true"
-              className="absolute bottom-0 inset-x-0 h-[2px] rounded-full bg-[#38C693]"
-            />
-          )}
-        </button>
-
-        <button
-          type="button"
-          role="tab"
-          aria-selected={tab === 'devices'}
-          onClick={() => setTab('devices')}
-          className={`relative pb-3 text-sm font-medium transition-colors cursor-pointer ${
-            tab === 'devices' ? 'text-[#F2EFE9]' : 'text-[#8E877C] hover:text-[#F2EFE9]'
-          }`}
-        >
-          <span>Appareils &amp; sessions</span>
-          <span className="ml-2 font-mono text-xs tabular-nums text-[#8E877C]">
-            {managedDevices.length}
-          </span>
-          {tab === 'devices' && (
-            <span
-              aria-hidden="true"
-              className="absolute bottom-0 inset-x-0 h-[2px] rounded-full bg-[#38C693]"
-            />
-          )}
-        </button>
+        {CONTROL_TABS.map((t, idx) => {
+          const selected = tab === t.id;
+          const count = t.id === 'permissions' ? stats.totalActivePermissions : managedDevices.length;
+          return (
+            <button
+              key={t.id}
+              ref={(el) => {
+                tabRefs.current[idx] = el;
+              }}
+              id={`control-tab-${t.id}`}
+              type="button"
+              role="tab"
+              tabIndex={selected ? 0 : -1}
+              aria-selected={selected}
+              aria-controls={`control-panel-${t.id}`}
+              onClick={() => setTab(t.id)}
+              onKeyDown={(e) => handleTabKeyDown(e, idx)}
+              className={`relative pb-3 text-sm font-medium transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] rounded ${
+                selected
+                  ? 'text-[var(--text-primary)]'
+                  : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              <span>{t.label}</span>
+              <span className="ml-2 font-mono text-xs tabular-nums text-[var(--text-muted)]">
+                {count}
+              </span>
+              {selected && (
+                <span
+                  aria-hidden="true"
+                  className="absolute bottom-0 inset-x-0 h-[2px] rounded-full bg-[var(--accent)]"
+                />
+              )}
+            </button>
+          );
+        })}
       </div>
 
-      {/* TAB 1: VISUAL PERMISSIONS MATRIX & EXTERNAL SECURITY PROOFS */}
+      {/* TAB 1: GOOGLE WORKSPACE, BROWSER PERMISSIONS & MANUAL APP ACCESS TRACKING */}
       {tab === 'permissions' && (
-        <div className="divide-y divide-[#221F1B]">
-          {/* 5 Clickable Visual Orbs for Google Workspace */}
+        <div
+          id="control-panel-permissions"
+          role="tabpanel"
+          aria-labelledby="control-tab-permissions"
+          className="divide-y divide-[var(--border-subtle)]"
+        >
+          {/* Google Workspace Status & OAuth Revocation */}
           <section className="py-7 space-y-6">
             <div className="flex flex-wrap items-center justify-between gap-4">
               <div>
-                <h2 className="font-display text-lg font-medium text-[#F2EFE9]">
-                  Google Workspace
+                <h2 className="font-display text-lg font-medium text-[var(--text-primary)]">
+                  Google Workspace (optionnel)
                 </h2>
-                <p className="text-xs text-[#9B9488] mt-0.5">
+                <p className="text-xs text-[var(--text-muted)] mt-0.5">
                   {googleWorkspaceConnected
-                    ? 'Cliquez sur un service pour couper ou réactiver son accès en direct.'
-                    : 'Connectez votre compte Google pour auditer et révoquer chaque accès en un clic.'}
+                    ? 'Accès en lecture seule actif pour Gmail/Drive. Vous pouvez révoquer le jeton local à tout moment.'
+                    : 'Autorisez Google Workspace (Gmail & Drive) uniquement si vous souhaitez vérifier vos reçus de sécurité et sauvegarder sur Drive.'}
                 </p>
               </div>
               <div className="flex items-center gap-4 text-xs">
@@ -364,33 +431,39 @@ export function ControlCenterView({ onNavigate }: ControlCenterViewProps) {
                   <button
                     type="button"
                     onClick={() => void revokeAllGoogleAccess()}
-                    className="text-[#E05A47] font-medium hover:underline cursor-pointer"
+                    className="text-[var(--danger)] font-medium hover:underline cursor-pointer"
                   >
                     Révoquer jeton
                   </button>
                 ) : (
                   <button
                     type="button"
-                    onClick={() => void signInWithGoogle()}
+                    onClick={() =>
+                      void (isCloudConnected ? requestGoogleWorkspaceAccess() : signInWithGoogle())
+                    }
                     disabled={auditingGoogleServices}
-                    className="px-4 py-1.5 rounded-full font-semibold bg-[#38C693] text-[#0E0D0C] hover:bg-[#49D3A2] transition-colors cursor-pointer disabled:opacity-50"
+                    className="px-4 py-1.5 rounded-full font-semibold bg-[var(--accent)] text-[var(--accent-contrast)] hover:bg-[var(--accent-hover)] transition-colors cursor-pointer disabled:opacity-50"
                   >
-                    {auditingGoogleServices ? 'Connexion...' : 'Connecter Google'}
+                    {auditingGoogleServices
+                      ? 'Connexion…'
+                      : isCloudConnected
+                        ? 'Autoriser Gmail & Drive'
+                        : 'Connecter Google'}
                   </button>
                 )}
                 <a
                   href="https://myaccount.google.com/permissions"
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 text-[#9B9488] hover:text-[#F2EFE9]"
+                  className="inline-flex items-center gap-1 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                 >
-                  <span>Tiers Google</span>
+                  <span>Portail Google</span>
                   <ExternalLink className="w-3 h-3" aria-hidden="true" />
                 </a>
               </div>
             </div>
 
-            <div className="grid grid-cols-3 sm:grid-cols-5 gap-4">
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-4">
               {ALL_GOOGLE_SCOPE_IDS.map((scopeId) => {
                 const Icon = GOOGLE_ICONS[scopeId];
                 const meta = GOOGLE_SCOPE_LABELS[scopeId];
@@ -401,71 +474,61 @@ export function ControlCenterView({ onNavigate }: ControlCenterViewProps) {
                 const active = isConnected && !isRevoked;
 
                 return (
-                  <button
+                  <div
                     key={scopeId}
-                    type="button"
-                    onClick={() => {
-                      if (!googleWorkspaceConnected) {
-                        void signInWithGoogle();
-                      } else {
-                        toggleGoogleScopeAccess(scopeId);
-                      }
-                    }}
-                    aria-pressed={active}
-                    className="group flex flex-col items-center gap-2.5 py-2.5 rounded-2xl hover:bg-[#1F1D1A] transition-colors cursor-pointer"
+                    className="flex flex-col items-center gap-2.5 py-3 px-2 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
                   >
                     <VisualRing
                       value={active ? 100 : isRevoked ? 15 : null}
-                      size={60}
+                      size={56}
                       strokeWidth={4.5}
                       icon={
                         <Icon
                           className={`w-4 h-4 ${
                             active
-                              ? 'text-[#38C693]'
+                              ? 'text-[var(--accent)]'
                               : isRevoked
-                                ? 'text-[#E05A47]'
-                                : 'text-[#8E877C]'
+                                ? 'text-[var(--danger)]'
+                                : 'text-[var(--text-muted)]'
                           }`}
                           aria-hidden="true"
                         />
                       }
                     />
                     <div className="text-center">
-                      <p className="text-xs font-medium text-[#F2EFE9]">
+                      <p className="text-xs font-medium text-[var(--text-primary)]">
                         {meta.name.replace('Google ', '')}
                       </p>
                       <p
                         className={`text-[11px] font-mono ${
                           active
-                            ? 'text-[#38C693]'
+                            ? 'text-[var(--accent)]'
                             : isRevoked
-                              ? 'text-[#E05A47]'
-                              : 'text-[#8E877C]'
+                              ? 'text-[var(--danger)]'
+                              : 'text-[var(--text-muted)]'
                         }`}
                       >
-                        {active ? 'Actif' : isRevoked ? 'Coupé' : 'Connecter'}
+                        {active ? 'Actif' : isRevoked ? 'Coupé' : 'Non autorisé'}
                       </p>
                     </div>
-                  </button>
+                  </div>
                 );
               })}
             </div>
           </section>
 
-          {/* Clean Visual Split: Browser Permissions Meter + 3 Tactile Automation Switches */}
+          {/* Browser Permissions + Automation Switches */}
           <section className="py-7 grid grid-cols-1 lg:grid-cols-12 gap-8">
-            {/* Left: Live Browser Sensors */}
             <div className="lg:col-span-6 space-y-4">
               <div className="flex items-center justify-between gap-2">
-                <h2 className="font-display text-lg font-medium text-[#F2EFE9]">
+                <h2 className="font-display text-lg font-medium text-[var(--text-primary)]">
                   Capteurs navigateur
                 </h2>
                 <button
                   type="button"
                   onClick={() => void refreshBrowserSensors()}
                   disabled={refreshingSensors}
-                  className="inline-flex items-center gap-1.5 text-xs text-[#9B9488] hover:text-[#38C693] transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1.5 text-xs text-[var(--text-muted)] hover:text-[var(--accent)] transition-colors cursor-pointer"
                 >
                   <RefreshCw
                     className={`w-3.5 h-3.5 ${refreshingSensors ? 'animate-spin' : ''}`}
@@ -474,7 +537,7 @@ export function ControlCenterView({ onNavigate }: ControlCenterViewProps) {
                   <span>Actualiser</span>
                 </button>
               </div>
-              <div className="divide-y divide-[#26231F]">
+              <div className="divide-y divide-[var(--border-subtle)]">
                 {browserPerms.map((bp) => {
                   const stateLabel =
                     bp.state === 'granted'
@@ -486,13 +549,13 @@ export function ControlCenterView({ onNavigate }: ControlCenterViewProps) {
                           : 'Non géré';
                   const tone =
                     bp.state === 'granted'
-                      ? 'text-[#38C693]'
+                      ? 'text-[var(--accent)]'
                       : bp.state === 'denied'
-                        ? 'text-[#E05A47]'
-                        : 'text-[#8E877C]';
+                        ? 'text-[var(--danger)]'
+                        : 'text-[var(--text-muted)]';
                   return (
                     <div key={bp.name} className="py-2.5 flex items-center justify-between text-xs">
-                      <span className="font-medium text-[#F2EFE9]">{bp.label}</span>
+                      <span className="font-medium text-[var(--text-primary)]">{bp.label}</span>
                       <span className={`font-mono ${tone}`}>{stateLabel}</span>
                     </div>
                   );
@@ -500,16 +563,15 @@ export function ControlCenterView({ onNavigate }: ControlCenterViewProps) {
               </div>
             </div>
 
-            {/* Right: Tactile Automation Switches */}
-            <div className="lg:col-span-6 lg:border-l lg:border-[#26231F] lg:pl-8 space-y-4">
-              <h2 className="font-display text-lg font-medium text-[#F2EFE9]">
-                Flux automatiques
+            <div className="lg:col-span-6 lg:border-l lg:border-[var(--border-subtle)] lg:pl-8 space-y-4">
+              <h2 className="font-display text-lg font-medium text-[var(--text-primary)]">
+                Préférences locales
               </h2>
-              <div className="divide-y divide-[#26231F]">
+              <div className="divide-y divide-[var(--border-subtle)]">
                 {[
                   {
                     label: 'Sync automatique',
-                    sub: 'Actualise Google en arrière-plan',
+                    sub: 'Actualise Google en arrière-plan (si connecté)',
                     checked: monitoringSettings.autoSyncEnabled && !radioSilence.active,
                     onChange: () =>
                       updateMonitoringSettings({
@@ -517,8 +579,8 @@ export function ControlCenterView({ onNavigate }: ControlCenterViewProps) {
                       }),
                   },
                   {
-                    label: 'Scans périodiques',
-                    sub: 'Fuites XposedOrNot & DNS à intervalle régulier',
+                    label: 'Vérifications périodiques',
+                    sub: 'Fuites publiques & DNS à intervalle régulier',
                     checked: monitoringSettings.autoScanEnabled && !radioSilence.active,
                     onChange: () =>
                       updateMonitoringSettings({
@@ -526,8 +588,8 @@ export function ControlCenterView({ onNavigate }: ControlCenterViewProps) {
                       }),
                   },
                   {
-                    label: 'Bouclier anti-traqueurs',
-                    sub: 'Blocage publicitaire et empreinte',
+                    label: 'Règles de l’extension anti-traqueurs',
+                    sub: 'Prépare votre configuration Chrome/Edge MV3',
                     checked: profile.extensionEnabled,
                     onChange: () =>
                       void updateExtensionConfig({ extensionEnabled: !profile.extensionEnabled }),
@@ -535,8 +597,8 @@ export function ControlCenterView({ onNavigate }: ControlCenterViewProps) {
                 ].map((item) => (
                   <div key={item.label} className="py-3 flex items-center justify-between gap-4">
                     <div>
-                      <p className="text-xs font-medium text-[#F2EFE9]">{item.label}</p>
-                      <p className="text-[11px] text-[#8E877C]">{item.sub}</p>
+                      <p className="text-xs font-medium text-[var(--text-primary)]">{item.label}</p>
+                      <p className="text-[11px] text-[var(--text-muted)]">{item.sub}</p>
                     </div>
                     <ToggleSwitch
                       checked={item.checked}
@@ -549,16 +611,15 @@ export function ControlCenterView({ onNavigate }: ControlCenterViewProps) {
             </div>
           </section>
 
-          {/* Applications — Visual 6-Segment Permission Bars + Zero-Trust Gmail Security Proof */}
+          {/* Applications — Suivi manuel des autorisations + Preuve Gmail */}
           <section className="py-7 space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h2 className="font-display text-lg font-medium text-[#F2EFE9]">
-                  Applications &amp; Preuve de sécurisation ({managedAppAccess.length})
+                <h2 className="font-display text-lg font-medium text-[var(--text-primary)]">
+                  Suivi manuel des autorisations ({managedAppAccess.length})
                 </h2>
-                <p className="text-xs text-[#9B9488] mt-0.5">
-                  Sans jamais demander vos mots de passe (ex: Instagram), Vigilys prouve vos
-                  modifications 2FA / mot de passe via les reçus officiels authentifiés dans Gmail.
+                <p className="text-xs text-[var(--text-muted)] mt-0.5">
+                  Journalisez les accès accordés sur vos sites tiers et ouvrez leurs pages officielles de révocation. Si Gmail Workspace est autorisé, Vigilys vérifie vos reçus de sécurité.
                 </p>
               </div>
               <div className="flex items-center gap-4 text-xs">
@@ -566,15 +627,16 @@ export function ControlCenterView({ onNavigate }: ControlCenterViewProps) {
                   <button
                     type="button"
                     onClick={revokeAllAppAccess}
-                    className="text-[#E05A47] font-medium hover:underline cursor-pointer"
+                    className="text-[var(--danger)] font-medium hover:underline cursor-pointer"
                   >
-                    Tout révoquer
+                    Tout marquer révoqué
                   </button>
                 )}
                 <button
                   type="button"
                   onClick={() => setShowAddApp((v) => !v)}
-                  className="inline-flex items-center gap-1 font-medium text-[#38C693] hover:underline cursor-pointer"
+                  aria-expanded={showAddApp}
+                  className="inline-flex items-center gap-1 font-medium text-[var(--accent)] hover:underline cursor-pointer"
                 >
                   {showAddApp ? <X className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
                   <span>{showAddApp ? 'Fermer' : 'Ajouter'}</span>
@@ -582,24 +644,41 @@ export function ControlCenterView({ onNavigate }: ControlCenterViewProps) {
               </div>
             </div>
 
+            {unlinkedServices.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <span className="text-[var(--text-muted)]">Depuis Mes comptes :</span>
+                {unlinkedServices.slice(0, 6).map((svc) => (
+                  <button
+                    key={svc.id}
+                    type="button"
+                    onClick={() => addManagedAppAccess(svc.name, svc.category)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-primary)] hover:border-[var(--accent)] cursor-pointer"
+                  >
+                    <Plus className="w-3 h-3 text-[var(--accent)]" aria-hidden="true" />
+                    <span>{svc.name}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+
             {showAddApp && (
               <form
                 onSubmit={handleAddApp}
-                className="flex flex-col sm:flex-row gap-2 pb-4 border-b border-[#26231F]"
+                className="flex flex-col sm:flex-row gap-2 pb-4 border-b border-[var(--border-subtle)]"
               >
                 <input
                   type="text"
                   value={newAppName}
                   onChange={(e) => setNewAppName(e.target.value)}
                   placeholder="Nom du service (ex: Instagram, GitHub, Spotify, Apple)"
-                  aria-label="Nom de l'application à contrôler"
-                  className="flex-1 px-4 py-2 text-xs rounded-full border border-[#3A352E] bg-[#0E0D0C] text-[#F2EFE9] placeholder:text-[#756E64] focus:outline-none focus:border-[#38C693]"
+                  aria-label="Nom de l'application à suivre"
+                  className="flex-1 px-4 py-2 text-xs rounded-full border border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)]"
                 />
                 <select
                   value={newAppCategory}
                   onChange={(e) => setNewAppCategory(e.target.value)}
                   aria-label="Catégorie de l'application"
-                  className="px-4 py-2 text-xs rounded-full border border-[#3A352E] bg-[#0E0D0C] text-[#F2EFE9] focus:outline-none focus:border-[#38C693]"
+                  className="px-4 py-2 text-xs rounded-full border border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
                 >
                   <option value="Social">Social</option>
                   <option value="Application">Application</option>
@@ -609,42 +688,45 @@ export function ControlCenterView({ onNavigate }: ControlCenterViewProps) {
                 </select>
                 <button
                   type="submit"
-                  className="px-5 py-2 rounded-full text-xs font-semibold bg-[#F2EFE9] text-[#0E0D0C] hover:bg-white transition-colors cursor-pointer"
+                  className="px-5 py-2 rounded-full text-xs font-semibold bg-[var(--text-primary)] text-[var(--bg-canvas)] hover:opacity-90 transition-opacity cursor-pointer"
                 >
-                  Ajouter app
+                  Ajouter au suivi
                 </button>
               </form>
             )}
 
             {managedAppAccess.length === 0 ? (
-              <div className="py-10 flex flex-col items-center gap-3 text-center text-[#9B9488]">
+              <div className="py-10 flex flex-col items-center gap-3 text-center text-[var(--text-muted)]">
                 <Globe className="w-5 h-5" aria-hidden="true" />
                 <p className="text-xs max-w-md">
-                  Ajoutez Instagram, GitHub ou tout autre compte ici pour contrôler ses autorisations
-                  et vérifier sa sécurisation via vos reçus officiels Gmail.
+                  Ajoutez Instagram, GitHub ou tout autre compte pour suivre vos permissions manuellement, accéder aux liens officiels de révocation et vérifier vos reçus Gmail.
                 </p>
                 <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
                   {['Instagram', 'GitHub', 'Apple'].map((preset) => (
                     <button
                       key={preset}
                       type="button"
-                      onClick={() => addManagedAppAccess(preset, preset === 'Instagram' ? 'Social' : 'Cloud')}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-medium bg-[#12110F] border border-[#2E2A25] text-[#F2EFE9] hover:border-[#38C693] transition-colors cursor-pointer"
+                      onClick={() =>
+                        addManagedAppAccess(preset, preset === 'Instagram' ? 'Social' : 'Cloud')
+                      }
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-medium bg-[var(--bg-surface)] border border-[var(--border-strong)] text-[var(--text-primary)] hover:border-[var(--accent)] transition-colors cursor-pointer"
                     >
-                      <Plus className="w-3 h-3 text-[#38C693]" aria-hidden="true" />
+                      <Plus className="w-3 h-3 text-[var(--accent)]" aria-hidden="true" />
                       <span>{preset}</span>
                     </button>
                   ))}
                 </div>
               </div>
             ) : (
-              <div className="divide-y divide-[#26231F]">
+              <div className="divide-y divide-[var(--border-subtle)]">
                 {managedAppAccess.map((app) => {
                   const expanded = expandedAppId === app.id;
                   const grantedCount = app.permissions.filter((p) => p.granted).length;
                   const proofKey = app.appName.trim().toLowerCase();
                   const proof = externalSecurityProofs[proofKey];
                   const isVerifying = verifyingProofService === proofKey;
+                  const officialRevokeUrl =
+                    getOfficialPlatformRevocationUrl(app.appName) || app.revocationUrl;
 
                   return (
                     <div key={app.id} className="py-4 space-y-3">
@@ -652,28 +734,31 @@ export function ControlCenterView({ onNavigate }: ControlCenterViewProps) {
                         <button
                           type="button"
                           onClick={() => setExpandedAppId(expanded ? null : app.id)}
+                          aria-expanded={expanded}
                           className="flex-1 min-w-[200px] flex items-center gap-4 text-left cursor-pointer"
                         >
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center gap-2">
-                              <p className="text-sm font-medium text-[#F2EFE9] truncate">
+                              <p className="text-sm font-medium text-[var(--text-primary)] truncate">
                                 {app.appName}
                               </p>
                               {proof?.verified && (
-                                <span className="inline-flex items-center gap-1 text-[11px] font-mono text-[#38C693] shrink-0">
+                                <span className="inline-flex items-center gap-1 text-[11px] font-mono text-[var(--accent)] shrink-0">
                                   <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
                                   <span>Prouvé</span>
                                 </span>
                               )}
                             </div>
-                            <p className="text-[11px] text-[#8E877C] font-mono tabular-nums mt-0.5">
+                            <p className="text-[11px] text-[var(--text-muted)] font-mono tabular-nums mt-0.5">
                               <span
                                 className={
-                                  app.status === 'revoked' ? 'text-[#E05A47]' : 'text-[#38C693]'
+                                  app.status === 'revoked'
+                                    ? 'text-[var(--danger)]'
+                                    : 'text-[var(--accent)]'
                                 }
                               >
                                 {app.status === 'revoked'
-                                  ? 'Révoqué'
+                                  ? 'Marqué révoqué'
                                   : `${grantedCount}/${app.permissions.length} accès`}
                               </span>
                               {' · '}
@@ -681,7 +766,6 @@ export function ControlCenterView({ onNavigate }: ControlCenterViewProps) {
                             </p>
                           </div>
 
-                          {/* 6-Segment Visual Permission Meter */}
                           <div
                             className="hidden md:flex items-center gap-1 shrink-0"
                             aria-hidden="true"
@@ -690,42 +774,52 @@ export function ControlCenterView({ onNavigate }: ControlCenterViewProps) {
                               <span
                                 key={p.key}
                                 className={`h-2 w-5 rounded-full transition-colors ${
-                                  p.granted ? 'bg-[#38C693]' : 'bg-[#26231F]'
+                                  p.granted ? 'bg-[var(--accent)]' : 'bg-[var(--bg-elevated)]'
                                 }`}
                               />
                             ))}
                           </div>
 
                           <ChevronRight
-                            className={`w-4 h-4 text-[#8E877C] shrink-0 transition-transform ${
+                            className={`w-4 h-4 text-[var(--text-muted)] shrink-0 transition-transform ${
                               expanded ? 'rotate-90' : ''
                             }`}
                             aria-hidden="true"
                           />
                         </button>
 
-                        <div className="flex items-center gap-1.5 shrink-0">
+                        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                           <button
                             type="button"
-                            onClick={() => void verifyAccountSecurityViaGmail(app.appName)}
+                            onClick={() => {
+                              if (!googleWorkspaceConnected) {
+                                void (isCloudConnected
+                                  ? requestGoogleWorkspaceAccess()
+                                  : signInWithGoogle());
+                              } else {
+                                void verifyAccountSecurityViaGmail(app.appName);
+                              }
+                            }}
                             disabled={isVerifying}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-medium border border-[#3A352E] text-[#CFC8BC] hover:border-[#38C693] hover:text-[#38C693] transition-colors cursor-pointer disabled:opacity-50"
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-medium border border-[var(--border-strong)] text-[var(--text-secondary)] hover:border-[var(--accent)] hover:text-[var(--accent)] transition-colors cursor-pointer disabled:opacity-50"
                           >
                             {isVerifying ? (
                               <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />
                             ) : (
                               <Mail className="w-3 h-3" aria-hidden="true" />
                             )}
-                            <span>Prouver via Gmail</span>
+                            <span>
+                              {googleWorkspaceConnected ? 'Prouver via Gmail' : 'Activer preuve Gmail'}
+                            </span>
                           </button>
 
                           {app.status === 'revoked' ? (
                             <button
                               type="button"
                               onClick={() => restoreAppAccess(app.id)}
-                              aria-label={`Réactiver ${app.appName}`}
-                              title="Réactiver les accès"
-                              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-[11px] font-semibold bg-[#38C693]/15 text-[#38C693] hover:bg-[#38C693]/25 transition-colors cursor-pointer"
+                              aria-label={`Réactiver le suivi ${app.appName}`}
+                              title="Marquer les accès comme actifs"
+                              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-[11px] font-semibold bg-[#0F7A57]/12 dark:bg-[#38C693]/15 text-[var(--accent)] hover:opacity-85 transition-opacity cursor-pointer"
                             >
                               <RotateCcw className="w-3 h-3" aria-hidden="true" />
                               <span>Réactiver</span>
@@ -734,48 +828,50 @@ export function ControlCenterView({ onNavigate }: ControlCenterViewProps) {
                             <button
                               type="button"
                               onClick={() => revokeAppAccess(app.id)}
-                              aria-label={`Révoquer ${app.appName}`}
-                              title="Révoquer tous les accès"
-                              className="w-8 h-8 rounded-full inline-flex items-center justify-center text-[#E05A47] hover:bg-[#E05A47]/15 transition-colors cursor-pointer"
+                              aria-label={`Marquer ${app.appName} comme révoqué`}
+                              title="Marquer comme révoqué (suivi manuel)"
+                              className="w-8 h-8 rounded-full inline-flex items-center justify-center text-[var(--danger)] hover:bg-[#B93822]/12 dark:hover:bg-[#E05A47]/15 transition-colors cursor-pointer"
                             >
                               <Ban className="w-4 h-4" aria-hidden="true" />
                             </button>
                           )}
 
                           <a
-                            href={app.revocationUrl}
+                            href={officialRevokeUrl}
                             target="_blank"
                             rel="noopener noreferrer"
-                            aria-label={`Ouvrir ${app.appName}`}
-                            title="Page officielle de sécurité"
-                            className="w-8 h-8 rounded-full inline-flex items-center justify-center text-[#8E877C] hover:text-[#F2EFE9]"
+                            aria-label={`Révoquer sur le site officiel ${app.appName}`}
+                            title="Page officielle de révocation"
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--accent)] border border-[var(--border-subtle)]"
                           >
-                            <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>Site officiel</span>
+                            <ExternalLink className="w-3 h-3" aria-hidden="true" />
                           </a>
                           <button
                             type="button"
                             onClick={() => removeManagedAppAccess(app.id)}
                             aria-label={`Supprimer ${app.appName}`}
-                            className="w-8 h-8 rounded-full inline-flex items-center justify-center text-[#756E64] hover:text-[#E05A47] cursor-pointer"
+                            className="w-8 h-8 rounded-full inline-flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--danger)] cursor-pointer"
                           >
                             <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                           </button>
                         </div>
                       </div>
 
-                      {/* Real Gmail Cryptographic Receipt Proof Card */}
                       {proof && (
                         <div
                           className={`rounded-2xl p-3.5 border text-xs space-y-1.5 ${
                             proof.verified
-                              ? 'bg-[#121D18] border-[#38C693]/35'
-                              : 'bg-[#12110F] border-[#2A2723]'
+                              ? 'bg-[#0F7A57]/[0.07] dark:bg-[#121D18] border-[var(--accent)]/40'
+                              : 'bg-[var(--bg-surface)] border-[var(--border-subtle)]'
                           }`}
                         >
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <span
                               className={`font-medium ${
-                                proof.verified ? 'text-[#38C693]' : 'text-[#E8A849]'
+                                proof.verified
+                                  ? 'text-[var(--accent)]'
+                                  : 'text-[#8F5A0C] dark:text-[#E8A849]'
                               }`}
                             >
                               {proof.verified
@@ -783,23 +879,23 @@ export function ControlCenterView({ onNavigate }: ControlCenterViewProps) {
                                 : `Aucun reçu de sécurité détecté (${proof.senderDomain})`}
                             </span>
                             {proof.latestDate && (
-                              <span className="font-mono text-[11px] text-[#8E877C]">
+                              <span className="font-mono text-[11px] text-[var(--text-muted)]">
                                 {proof.latestDate}
                               </span>
                             )}
                           </div>
                           {proof.proofTypes.length > 0 && (
-                            <p className="font-mono text-[11px] text-[#CFC8BC]">
+                            <p className="font-mono text-[11px] text-[var(--text-secondary)]">
                               Preuves détectées :{' '}
                               {proof.proofTypes.map((t) => PROOF_TYPE_LABELS_FR[t]).join(' · ')}
                             </p>
                           )}
                           {proof.latestSubject && (
-                            <p className="text-[11px] text-[#9B9488] truncate">
+                            <p className="text-[11px] text-[var(--text-muted)] truncate">
                               Objet : « {proof.latestSubject} »
                             </p>
                           )}
-                          <p className="text-[11px] text-[#9B9488]">{proof.explanation}</p>
+                          <p className="text-[11px] text-[var(--text-muted)]">{proof.explanation}</p>
                         </div>
                       )}
 
@@ -810,7 +906,9 @@ export function ControlCenterView({ onNavigate }: ControlCenterViewProps) {
                               key={perm.key}
                               className="flex items-center justify-between gap-3 py-1"
                             >
-                              <span className="text-xs text-[#CFC8BC]">{perm.label}</span>
+                              <span className="text-xs text-[var(--text-secondary)]">
+                                {perm.label}
+                              </span>
                               <ToggleSwitch
                                 checked={perm.granted}
                                 label={`${perm.label} pour ${app.appName}`}
@@ -829,48 +927,57 @@ export function ControlCenterView({ onNavigate }: ControlCenterViewProps) {
         </div>
       )}
 
-      {/* TAB 2: CONNECTED DEVICES & SESSIONS */}
+      {/* TAB 2: CONNECTED DEVICES & MANUAL SESSION CHECKLIST */}
       {tab === 'devices' && (
-        <section className="py-7 space-y-6">
+        <section
+          id="control-panel-devices"
+          role="tabpanel"
+          aria-labelledby="control-tab-devices"
+          className="py-7 space-y-6"
+        >
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h2 className="font-display text-lg font-medium text-[#F2EFE9]">
-                Appareils connectés ({managedDevices.length})
+              <h2 className="font-display text-lg font-medium text-[var(--text-primary)]">
+                Appareils &amp; suivi manuel ({managedDevices.length})
               </h2>
+              <p className="text-xs text-[var(--text-muted)] mt-0.5">
+                Gardez une liste de vos appareils et ouvrez les portails officiels pour déconnecter un appareil perdu.
+              </p>
               {wifiIotCount > 0 && (
                 <button
                   type="button"
                   onClick={() => onNavigate('tools', 'network')}
-                  className="text-xs text-[#38C693] hover:underline cursor-pointer mt-0.5"
+                  className="text-xs text-[var(--accent)] hover:underline cursor-pointer mt-1"
                 >
                   + {wifiIotCount} objet{wifiIotCount > 1 ? 's' : ''} Réseau &amp; IoT →
                 </button>
               )}
             </div>
 
-            <div className="flex items-center gap-4 text-xs">
+            <div className="flex flex-wrap items-center gap-4 text-xs">
               {otherActiveDevicesCount > 0 && (
                 <button
                   type="button"
                   onClick={revokeAllOtherDeviceSessions}
-                  className="text-[#E05A47] font-medium hover:underline cursor-pointer"
+                  className="text-[var(--danger)] font-medium hover:underline cursor-pointer"
                 >
-                  Révoquer les autres ({otherActiveDevicesCount})
+                  Marquer révoqués ({otherActiveDevicesCount})
                 </button>
               )}
               <a
                 href="https://myaccount.google.com/device-activity"
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 text-[#9B9488] hover:text-[#F2EFE9]"
+                className="inline-flex items-center gap-1 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
               >
-                <span>Google</span>
+                <span>Appareils Google</span>
                 <ExternalLink className="w-3 h-3" aria-hidden="true" />
               </a>
               <button
                 type="button"
                 onClick={() => setShowAddDevice((v) => !v)}
-                className="inline-flex items-center gap-1 font-medium text-[#38C693] hover:underline cursor-pointer"
+                aria-expanded={showAddDevice}
+                className="inline-flex items-center gap-1 font-medium text-[var(--accent)] hover:underline cursor-pointer"
               >
                 {showAddDevice ? <X className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
                 <span>{showAddDevice ? 'Fermer' : 'Appareil'}</span>
@@ -879,7 +986,7 @@ export function ControlCenterView({ onNavigate }: ControlCenterViewProps) {
           </div>
 
           {showAddDevice && (
-            <div className="pb-5 border-b border-[#26231F] space-y-3">
+            <div className="pb-5 border-b border-[var(--border-subtle)] space-y-3">
               <div className="flex flex-wrap gap-2">
                 {DEVICE_QUICK_PRESETS.map((preset) => (
                   <button
@@ -895,9 +1002,9 @@ export function ControlCenterView({ onNavigate }: ControlCenterViewProps) {
                       );
                       setShowAddDevice(false);
                     }}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium bg-[#12110F] border border-[#2E2A25] text-[#F2EFE9] hover:border-[#38C693] cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium bg-[var(--bg-surface)] border border-[var(--border-strong)] text-[var(--text-primary)] hover:border-[var(--accent)] cursor-pointer"
                   >
-                    <Plus className="w-3 h-3 text-[#38C693]" aria-hidden="true" />
+                    <Plus className="w-3 h-3 text-[var(--accent)]" aria-hidden="true" />
                     <span>{preset.name}</span>
                   </button>
                 ))}
@@ -909,7 +1016,7 @@ export function ControlCenterView({ onNavigate }: ControlCenterViewProps) {
                   onChange={(e) => setNewDevName(e.target.value)}
                   placeholder="Nom de votre appareil (ex: Pixel 9)"
                   aria-label="Nom de l'appareil"
-                  className="flex-1 px-4 py-2 text-xs rounded-full border border-[#3A352E] bg-[#0E0D0C] text-[#F2EFE9] placeholder:text-[#756E64] focus:outline-none focus:border-[#38C693]"
+                  className="flex-1 px-4 py-2 text-xs rounded-full border border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)]"
                 />
                 <input
                   type="text"
@@ -917,11 +1024,11 @@ export function ControlCenterView({ onNavigate }: ControlCenterViewProps) {
                   onChange={(e) => setNewDevOs(e.target.value)}
                   placeholder="Système (ex: iOS, Windows)"
                   aria-label="Système de l'appareil"
-                  className="sm:w-48 px-4 py-2 text-xs rounded-full border border-[#3A352E] bg-[#0E0D0C] text-[#F2EFE9] placeholder:text-[#756E64] focus:outline-none focus:border-[#38C693]"
+                  className="sm:w-48 px-4 py-2 text-xs rounded-full border border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)]"
                 />
                 <button
                   type="submit"
-                  className="px-5 py-2 rounded-full text-xs font-semibold bg-[#F2EFE9] text-[#0E0D0C] hover:bg-white cursor-pointer"
+                  className="px-5 py-2 rounded-full text-xs font-semibold bg-[var(--text-primary)] text-[var(--bg-canvas)] hover:opacity-90 cursor-pointer"
                 >
                   Ajouter appareil
                 </button>
@@ -929,7 +1036,7 @@ export function ControlCenterView({ onNavigate }: ControlCenterViewProps) {
             </div>
           )}
 
-          <div className="divide-y divide-[#26231F]">
+          <div className="divide-y divide-[var(--border-subtle)]">
             {managedDevices.map((dev) => {
               const Icon = DEVICE_ICON_MAP[dev.category] || Monitor;
               const expanded = expandedDeviceId === dev.id;
@@ -937,7 +1044,7 @@ export function ControlCenterView({ onNavigate }: ControlCenterViewProps) {
               const ratioPct = Math.round((allowedCaps / dev.capabilities.length) * 100);
               const statusText =
                 dev.status === 'revoked'
-                  ? 'Révoqué'
+                  ? 'Marqué révoqué'
                   : dev.status === 'restricted'
                     ? 'Restreint'
                     : 'Actif';
@@ -948,6 +1055,7 @@ export function ControlCenterView({ onNavigate }: ControlCenterViewProps) {
                     <button
                       type="button"
                       onClick={() => setExpandedDeviceId(expanded ? null : dev.id)}
+                      aria-expanded={expanded}
                       aria-label={expanded ? `Réduire ${dev.name}` : `Contrôler ${dev.name}`}
                       className="flex-1 min-w-0 flex items-center gap-4 text-left cursor-pointer"
                     >
@@ -958,19 +1066,25 @@ export function ControlCenterView({ onNavigate }: ControlCenterViewProps) {
                         icon={
                           <Icon
                             className={`w-4 h-4 ${
-                              dev.status === 'revoked' ? 'text-[#E05A47]' : 'text-[#38C693]'
+                              dev.status === 'revoked'
+                                ? 'text-[var(--danger)]'
+                                : 'text-[var(--accent)]'
                             }`}
                             aria-hidden="true"
                           />
                         }
                       />
                       <div className="min-w-0 flex-1">
-                        <p className="text-sm font-medium text-[#F2EFE9] truncate">{dev.name}</p>
-                        <p className="text-xs font-mono text-[#9B9488] truncate mt-0.5">
+                        <p className="text-sm font-medium text-[var(--text-primary)] truncate">
+                          {dev.name}
+                        </p>
+                        <p className="text-xs font-mono text-[var(--text-muted)] truncate mt-0.5">
                           {dev.isCurrent ? 'Session actuelle · ' : ''}
                           <span
                             className={
-                              dev.status === 'revoked' ? 'text-[#E05A47]' : 'text-[#38C693]'
+                              dev.status === 'revoked'
+                                ? 'text-[var(--danger)]'
+                                : 'text-[var(--accent)]'
                             }
                           >
                             {statusText}
@@ -980,21 +1094,33 @@ export function ControlCenterView({ onNavigate }: ControlCenterViewProps) {
                         </p>
                       </div>
                       <ChevronRight
-                        className={`w-4 h-4 text-[#8E877C] shrink-0 transition-transform ${
+                        className={`w-4 h-4 text-[var(--text-muted)] shrink-0 transition-transform ${
                           expanded ? 'rotate-90' : ''
                         }`}
                         aria-hidden="true"
                       />
                     </button>
 
-                    <div className="flex items-center gap-1 shrink-0">
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {dev.revocationUrl && (
+                        <a
+                          href={dev.revocationUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          aria-label={`Ouvrir la page officielle pour ${dev.name}`}
+                          title="Page officielle de gestion des appareils"
+                          className="w-8 h-8 rounded-full inline-flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--accent)]"
+                        >
+                          <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                        </a>
+                      )}
                       {!dev.isCurrent && dev.status !== 'revoked' && (
                         <button
                           type="button"
                           onClick={() => revokeDeviceSession(dev.id)}
-                          aria-label={`Révoquer ${dev.name}`}
-                          title="Révoquer cette session"
-                          className="w-8 h-8 rounded-full inline-flex items-center justify-center text-[#E05A47] hover:bg-[#E05A47]/15 cursor-pointer"
+                          aria-label={`Marquer ${dev.name} comme révoqué`}
+                          title="Marquer cette session comme révoquée (suivi manuel)"
+                          className="w-8 h-8 rounded-full inline-flex items-center justify-center text-[var(--danger)] hover:bg-[#B93822]/12 dark:hover:bg-[#E05A47]/15 cursor-pointer"
                         >
                           <Ban className="w-4 h-4" aria-hidden="true" />
                         </button>
@@ -1004,7 +1130,7 @@ export function ControlCenterView({ onNavigate }: ControlCenterViewProps) {
                           type="button"
                           onClick={() => removeManagedDevice(dev.id)}
                           aria-label={`Retirer ${dev.name}`}
-                          className="w-8 h-8 rounded-full inline-flex items-center justify-center text-[#756E64] hover:text-[#E05A47] cursor-pointer"
+                          className="w-8 h-8 rounded-full inline-flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--danger)] cursor-pointer"
                         >
                           <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                         </button>
@@ -1015,14 +1141,16 @@ export function ControlCenterView({ onNavigate }: ControlCenterViewProps) {
                   {expanded && (
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-6 pl-2 sm:pl-16 pt-2">
                       <div className="space-y-2.5">
-                        <p className="text-xs font-medium text-[#9B9488]">Autorisations</p>
+                        <p className="text-xs font-medium text-[var(--text-muted)]">
+                          Autorisations (suivi manuel)
+                        </p>
                         <div className="space-y-2">
                           {dev.capabilities.map((cap) => (
                             <div
                               key={cap.id}
                               className="flex items-center justify-between gap-3 py-0.5"
                             >
-                              <span className="text-xs text-[#F2EFE9]">{cap.label}</span>
+                              <span className="text-xs text-[var(--text-primary)]">{cap.label}</span>
                               <ToggleSwitch
                                 checked={cap.allowed}
                                 label={`${cap.label} sur ${dev.name}`}
@@ -1034,7 +1162,9 @@ export function ControlCenterView({ onNavigate }: ControlCenterViewProps) {
                       </div>
 
                       <div className="space-y-2.5">
-                        <p className="text-xs font-medium text-[#9B9488]">Applications autorisées</p>
+                        <p className="text-xs font-medium text-[var(--text-muted)]">
+                          Applications autorisées
+                        </p>
                         <div className="space-y-2">
                           {knownAppNames.map((appName) => {
                             const allowed = dev.allowedApps.includes(appName);
@@ -1043,7 +1173,7 @@ export function ControlCenterView({ onNavigate }: ControlCenterViewProps) {
                                 key={appName}
                                 className="flex items-center justify-between gap-3 py-0.5"
                               >
-                                <span className="text-xs text-[#F2EFE9]">{appName}</span>
+                                <span className="text-xs text-[var(--text-primary)]">{appName}</span>
                                 <ToggleSwitch
                                   checked={allowed}
                                   label={`${appName} sur ${dev.name}`}
@@ -1065,3 +1195,5 @@ export function ControlCenterView({ onNavigate }: ControlCenterViewProps) {
     </div>
   );
 }
+
+export default ControlCenterView;

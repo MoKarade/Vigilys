@@ -1,22 +1,15 @@
-import React, { useMemo, useState } from 'react';
-import {
-  Area,
-  AreaChart,
-  ReferenceLine,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from 'recharts';
+import React, { Suspense, lazy, useCallback, useMemo, useState } from 'react';
 import {
   ArrowUpRight,
+  Bell,
   BookOpen,
-  Check,
   HardDrive,
+  KeyRound,
   Loader2,
+  Lock,
   Shield,
   Terminal,
-  Zap,
+  Wifi,
 } from 'lucide-react';
 import { useSecurity } from '../../context/SecurityContext';
 import { HUMAN_SHIELD_IMAGE } from '../../data/seedData';
@@ -24,34 +17,52 @@ import type { NavSection, ToolTab } from '../../types/security';
 import { computeNextPriorityAction } from '../../utils/crisisPlaybooks';
 import { formatRelativeNextScanFr } from '../../utils/monitoring';
 import { filterRealScoreHistory } from '../../utils/security';
-import { ConnectedSecurityMap } from '../ConnectedSecurityMap';
 import { CrisisResponseModal } from '../CrisisResponseModal';
 import { GoogleSignInButton } from '../GoogleSignInButton';
 import { ProactiveIpDnsWidget } from '../ProactiveIpDnsWidget';
-import { SecurityConstellation } from '../SecurityConstellation';
 import { getScoreTextClass, VisualRing } from '../VisualRing';
+
+const ScoreHistoryChart = lazy(() =>
+  import('../ScoreHistoryChart').then((m) => ({ default: m.ScoreHistoryChart }))
+);
 
 interface DashboardViewProps {
   onNavigate: (section: NavSection, tool?: ToolTab) => void;
   onOpenTutorial?: () => void;
 }
 
+type PillarStatus = 'good' | 'watch' | 'alert' | 'ready';
+
+function pillarBadgeStyle(status: PillarStatus): string {
+  if (status === 'alert') {
+    return 'text-[var(--danger)] bg-[#B93822]/10 dark:bg-[#E05A47]/15';
+  }
+  if (status === 'watch') {
+    return 'text-[#8F5A0C] dark:text-[#E8A849] bg-[#8F5A0C]/10 dark:bg-[#E8A849]/15';
+  }
+  if (status === 'good') {
+    return 'text-[var(--accent)] bg-[#0F7A57]/10 dark:bg-[#38C693]/15';
+  }
+  return 'text-[var(--text-muted)] bg-[var(--bg-elevated)]';
+}
+
 export function DashboardView({ onNavigate, onOpenTutorial }: DashboardViewProps) {
   const {
     summary,
     scoreHistory,
+    services,
+    vaultItems,
     auditingGoogleServices,
     isScanning,
     scanProgress,
     driveBackupDue,
     driveBackupConfig,
     hardwareKeys,
+    managedDevices,
     pinEnabled,
     radioSilence,
-    autopilotRunning,
-    autopilotSteps,
     signInWithGoogle,
-    runFullAutopilot,
+    runRealVerificationScan,
     monitoringSettings,
   } = useSecurity();
 
@@ -63,7 +74,7 @@ export function DashboardView({ onNavigate, onOpenTutorial }: DashboardViewProps
     checked: boolean;
   }>({ risk: null, checked: false });
 
-  const handleIpDnsSync = React.useCallback(
+  const handleIpDnsSync = useCallback(
     (risk: 'safe' | 'watch' | 'alert' | null, checked: boolean) => {
       setIpDnsState((prev) =>
         prev.risk === risk && prev.checked === checked ? prev : { risk, checked }
@@ -101,48 +112,158 @@ export function DashboardView({ onNavigate, onOpenTutorial }: DashboardViewProps
 
   const moodLabel =
     summary.globalScore === null
-      ? 'En attente'
+      ? 'En attente de données'
       : summary.globalScore >= 80
-        ? 'Serein'
+        ? 'Posture solide'
         : summary.globalScore >= 55
-          ? 'Vigilant'
-          : 'Exposé';
+          ? 'Points à vérifier'
+          : 'Action requise';
+
+  const pillars = useMemo(() => {
+    const accountsStatus: PillarStatus = radioSilence.active
+      ? 'alert'
+      : summary.weakOrReusedPasswords > 0
+        ? 'alert'
+        : services.length > 0 || summary.googleConnectedCount > 0
+          ? 'good'
+          : 'ready';
+    const accountsMetric = radioSilence.active
+      ? 'Silence Radio'
+      : summary.weakOrReusedPasswords > 0
+        ? `${summary.weakOrReusedPasswords} à renforcer`
+        : services.length > 0
+          ? `${services.length} compte${services.length > 1 ? 's' : ''}`
+          : summary.googleConnectedCount > 0
+            ? `Google (${summary.googleConnectedCount}/5)`
+            : 'À relier';
+
+    const vaultProtected = hardwareKeys.length > 0 || pinEnabled || vaultItems.length > 0;
+    const vaultStatus: PillarStatus =
+      hardwareKeys.length > 0 && pinEnabled
+        ? 'good'
+        : vaultProtected
+          ? 'watch'
+          : 'ready';
+    const vaultMetric =
+      hardwareKeys.length > 0
+        ? `${hardwareKeys.length} clé${hardwareKeys.length > 1 ? 's' : ''} FIDO2`
+        : vaultItems.length > 0
+          ? `${vaultItems.length} secret${vaultItems.length > 1 ? 's' : ''}`
+          : pinEnabled
+            ? 'PIN actif'
+            : 'À configurer';
+
+    const alertsStatus: PillarStatus =
+      summary.criticalAlerts > 0
+        ? 'alert'
+        : summary.activeAlerts > 0
+          ? 'watch'
+          : hasRealData
+            ? 'good'
+            : 'ready';
+    const alertsMetric =
+      summary.activeAlerts > 0
+        ? `${summary.activeAlerts} alerte${summary.activeAlerts > 1 ? 's' : ''}`
+        : hasRealData
+          ? 'Aucune fuite'
+          : 'Veille prête';
+
+    const activeDevices = managedDevices.filter((d) => d.status !== 'revoked').length;
+    const networkStatus: PillarStatus = radioSilence.active
+      ? 'alert'
+      : ipDnsState.risk === 'alert'
+        ? 'alert'
+        : ipDnsState.risk === 'watch'
+          ? 'watch'
+          : ipDnsState.checked
+            ? 'good'
+            : 'ready';
+    const networkMetric = radioSilence.active
+      ? 'Flux coupés'
+      : ipDnsState.risk === 'alert'
+        ? 'Fuite détectée'
+        : ipDnsState.risk === 'watch'
+          ? 'IP modifiée'
+          : ipDnsState.checked
+            ? `DNS vérifié · ${activeDevices} app.`
+            : `${activeDevices} appareil${activeDevices > 1 ? 's' : ''}`;
+
+    return [
+      {
+        id: 'accounts',
+        title: 'Comptes & mots de passe',
+        metric: accountsMetric,
+        detail: 'Comptes suivis, CSV local et hygiène 2FA',
+        status: accountsStatus,
+        icon: KeyRound,
+        targetSection: 'connect' as NavSection,
+      },
+      {
+        id: 'vault',
+        title: 'Coffre & 2FA',
+        metric: vaultMetric,
+        detail: 'Coffre AES-256, TOTP et clés FIDO2',
+        status: vaultStatus,
+        icon: Lock,
+        targetSection: 'tools' as NavSection,
+        targetTool: 'vault' as ToolTab,
+      },
+      {
+        id: 'alerts',
+        title: 'Fuites & alertes',
+        metric: alertsMetric,
+        detail: 'Surveillance Dark Web et alertes actives',
+        status: alertsStatus,
+        icon: Bell,
+        targetSection: 'journal' as NavSection,
+      },
+      {
+        id: 'network',
+        title: 'Réseau & appareils',
+        metric: networkMetric,
+        detail: 'IP, DNS chiffré, Wi-Fi et sessions',
+        status: networkStatus,
+        icon: Wifi,
+        targetSection: 'tools' as NavSection,
+        targetTool: 'network' as ToolTab,
+      },
+    ];
+  }, [
+    hardwareKeys.length,
+    hasRealData,
+    ipDnsState.checked,
+    ipDnsState.risk,
+    managedDevices,
+    pinEnabled,
+    radioSilence.active,
+    services.length,
+    summary.activeAlerts,
+    summary.criticalAlerts,
+    summary.googleConnectedCount,
+    summary.weakOrReusedPasswords,
+    vaultItems.length,
+  ]);
 
   return (
-    <div className="divide-y divide-[#221F1B]">
-      {/* FOCAL ANCHOR: Continuous Borderless Sanctuary vs Living Visual Shield */}
+    <div className="divide-y divide-[var(--border-subtle)]">
+      {/* 1. Primary Hero: Score Ring + Real Status + Single Primary CTA + Priority Card */}
       {!hasRealData ? (
         <section
           aria-label="Accueil"
           className="pb-8 lg:pb-10 grid grid-cols-1 lg:grid-cols-12 items-center gap-6 lg:gap-10"
         >
-          <div className="lg:col-span-5 relative min-h-[210px] lg:min-h-[300px] overflow-hidden">
+          <div className="lg:col-span-5 flex items-center justify-center">
             {!imgFailed ? (
-              <>
-                <img
-                  src={HUMAN_SHIELD_IMAGE}
-                  alt="Galet protecteur en céramique sombre"
-                  referrerPolicy="no-referrer"
-                  onError={() => setImgFailed(true)}
-                  className="w-full h-full object-cover brightness-[0.68] contrast-[1.08] saturate-[0.86]"
-                />
-                {/* Soft 4-edge feathering so the visual dissolves directly into the obsidian canvas */}
-                <div
-                  aria-hidden="true"
-                  className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_36%,#0E0D0C_86%)]"
-                />
-                <div
-                  aria-hidden="true"
-                  className="pointer-events-none absolute inset-0 bg-gradient-to-b from-[#0E0D0C]/45 via-transparent to-[#0E0D0C]"
-                />
-                <div
-                  aria-hidden="true"
-                  className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#0E0D0C]/40 via-transparent to-[#0E0D0C]"
-                />
-              </>
+              <img
+                src={HUMAN_SHIELD_IMAGE}
+                alt="Emblème protecteur Vigilys"
+                referrerPolicy="no-referrer"
+                onError={() => setImgFailed(true)}
+                className="w-60 sm:w-72 h-auto object-contain select-none"
+              />
             ) : (
-              <div className="w-full h-full flex items-center justify-center">
-                <Shield className="w-16 h-16 text-[#38C693]/40" />
+              <div className="w-40 h-40 rounded-full bg-[var(--bg-elevated)] flex items-center justify-center">
+                <Shield className="w-16 h-16 text-[var(--accent)]" aria-hidden="true" />
               </div>
             )}
           </div>
@@ -151,175 +272,201 @@ export function DashboardView({ onNavigate, onOpenTutorial }: DashboardViewProps
             <div className="flex flex-col sm:flex-row items-center gap-5 sm:gap-6">
               <VisualRing value={null} size={112} strokeWidth={6.5} sublabel="Prêt" />
               <div className="space-y-2">
-                <h1 className="font-display text-3xl sm:text-4xl font-medium tracking-tight text-[#F2EFE9] text-balance max-w-md">
+                <h1 className="font-display text-3xl sm:text-4xl font-medium tracking-tight text-[var(--text-primary)] text-balance max-w-md">
                   Protégez vos comptes
                 </h1>
-                <div className="flex flex-wrap items-center justify-center sm:justify-start gap-x-3 gap-y-1 text-xs text-[#8E877C]">
+                <p className="text-sm text-[var(--text-secondary)] max-w-md">
+                  Vigilys mesure uniquement vos données réelles : comptes ajoutés, exports CSV locaux et vérifications réseau.
+                </p>
+                <div className="flex flex-wrap items-center justify-center sm:justify-start gap-x-3 gap-y-1 text-xs text-[var(--text-muted)]">
                   <button
                     type="button"
                     onClick={() => onNavigate('connect')}
-                    className="hover:text-[#F2EFE9] transition-colors cursor-pointer"
+                    className="hover:text-[var(--text-primary)] transition-colors cursor-pointer"
                   >
-                    Sans Google
+                    Ajouter sans Google
                   </button>
                   <span aria-hidden="true">·</span>
                   <button
                     type="button"
                     onClick={() => setCrisisOpen(true)}
-                    className="text-[#E8B4AC] hover:text-[#E05A47] transition-colors cursor-pointer"
+                    className="text-[var(--danger)] hover:underline transition-colors cursor-pointer"
                   >
-                    Urgence
+                    Aide d’urgence
                   </button>
                 </div>
               </div>
             </div>
 
             <div className="flex flex-wrap items-center justify-center lg:justify-start gap-3">
+              <button
+                type="button"
+                onClick={() => void runRealVerificationScan()}
+                disabled={isScanning}
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full text-sm font-semibold bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-contrast)] transition-colors cursor-pointer disabled:opacity-60"
+              >
+                {isScanning ? (
+                  <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                ) : (
+                  <Shield className="w-4 h-4" aria-hidden="true" />
+                )}
+                <span>{isScanning ? 'Vérification…' : 'Lancer une vérification'}</span>
+              </button>
+
               <GoogleSignInButton
                 onClick={() => void signInWithGoogle()}
                 disabled={auditingGoogleServices}
-                label={auditingGoogleServices ? 'Connexion...' : 'Connecter Google'}
+                label={auditingGoogleServices ? 'Connexion…' : 'Connecter Google'}
               />
+
               {onOpenTutorial && (
                 <button
                   type="button"
                   data-testid="home-open-tutorial-btn"
                   onClick={onOpenTutorial}
-                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full text-sm font-medium border border-[#2F2B25] text-[#F2EFE9] hover:border-[#38C693]/50 hover:bg-[#151412] transition-colors whitespace-nowrap cursor-pointer"
+                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full text-sm font-medium border border-[var(--border-strong)] text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] transition-colors whitespace-nowrap cursor-pointer"
                 >
-                  <BookOpen className="w-4 h-4 text-[#38C693]" aria-hidden="true" />
-                  <span>Guide visuel</span>
+                  <BookOpen className="w-4 h-4 text-[var(--accent)]" aria-hidden="true" />
+                  <span>Guide</span>
                 </button>
               )}
             </div>
           </div>
         </section>
       ) : (
-        <section aria-label="Indice réel" className="pb-8 space-y-6">
+        <section aria-label="Posture de sécurité" className="pb-8 space-y-6">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
-            {/* Dominant Living Aura Score + Single Calm Primary Action */}
-            <div className="lg:col-span-4 flex flex-col items-center text-center gap-3">
-              <VisualRing
-                value={summary.globalScore}
-                size={162}
-                strokeWidth={8.5}
-                sublabel={`${summary.connectedSourcesCount} compte${summary.connectedSourcesCount > 1 ? 's' : ''}`}
-              />
-              <h1
-                className={`font-display text-2xl font-medium ${getScoreTextClass(summary.globalScore)}`}
-              >
-                {moodLabel}
-              </h1>
-              <div className="mt-1 flex flex-wrap items-center justify-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => void runFullAutopilot()}
-                  disabled={autopilotRunning || isScanning}
-                  aria-label="Tout protéger en un clic"
-                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full text-xs font-semibold bg-[#38C693] hover:bg-[#49D3A2] text-[#0E0D0C] transition-colors cursor-pointer disabled:opacity-60"
-                >
-                  {autopilotRunning || isScanning ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
-                  ) : (
-                    <Zap className="w-3.5 h-3.5" aria-hidden="true" />
-                  )}
-                  <span>{autopilotRunning ? 'Protection en cours...' : 'Tout protéger en 1 clic'}</span>
-                </button>
-              </div>
-              <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-[11px] text-[#9B9488]">
-                <button
-                  type="button"
-                  onClick={() => setCrisisOpen(true)}
-                  className="text-[#E8B4AC] hover:text-[#E05A47] transition-colors cursor-pointer"
-                >
-                  Aide d’urgence
-                </button>
-                <span aria-hidden="true">·</span>
-                <button
-                  type="button"
-                  onClick={() => onNavigate('control')}
-                  className="hover:text-[#38C693] transition-colors cursor-pointer font-mono"
-                >
-                  {monitoringSettings.autoScanEnabled
-                    ? `Prochain scan ${formatRelativeNextScanFr(monitoringSettings.nextAutoScanAtMs)}`
-                    : 'Scan manuel'}
-                </button>
-              </div>
-            </div>
-
-            {/* Live Visual Security Radar + Clickable Meter Bars */}
-            <div className="lg:col-span-8 lg:border-l lg:border-[#221F1B] lg:pl-8">
-              <SecurityConstellation summary={summary} onNavigate={onNavigate} />
-            </div>
-          </div>
-
-          {/* Live 5-Step Autopilot Progress Rail (seamless hairline divided) */}
-          {autopilotSteps.length > 0 && (
-            <div
-              aria-label="Progression Autopilote"
-              className="pt-5 border-t border-[#221F1B] grid grid-cols-2 sm:grid-cols-5 divide-y sm:divide-y-0 sm:divide-x divide-[#221F1B]"
-            >
-              {autopilotSteps.map((step) => (
-                <div
-                  key={step.id}
-                  className="px-3 py-2 flex items-center gap-2.5 first:pl-0 last:pr-0"
-                >
-                  <span
-                    className={`w-5 h-5 rounded-full flex items-center justify-center shrink-0 ${
-                      step.status === 'done'
-                        ? 'bg-[#38C693] text-[#0E0D0C]'
-                        : step.status === 'running'
-                          ? 'bg-[#38C693]/20 text-[#38C693]'
-                          : 'bg-[#1D1B18] text-[#8E877C]'
-                    }`}
+            <div className="lg:col-span-5 flex flex-col items-center lg:items-start text-center lg:text-left gap-3">
+              <div className="flex flex-col sm:flex-row items-center gap-5">
+                <VisualRing
+                  value={summary.globalScore}
+                  size={144}
+                  strokeWidth={8}
+                  sublabel={`${summary.connectedSourcesCount} source${summary.connectedSourcesCount > 1 ? 's' : ''}`}
+                />
+                <div className="space-y-1.5">
+                  <h1
+                    className={`font-display text-2xl sm:text-3xl font-medium ${getScoreTextClass(summary.globalScore)}`}
                   >
-                    {step.status === 'running' ? (
-                      <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />
-                    ) : step.status === 'done' ? (
-                      <Check className="w-3 h-3" aria-hidden="true" />
-                    ) : (
-                      <span className="w-1.5 h-1.5 rounded-full bg-current" />
-                    )}
-                  </span>
-                  <div className="min-w-0">
-                    <p className="text-xs font-medium text-[#F2EFE9] truncate">{step.label}</p>
-                    <p className="text-[10px] font-mono text-[#8E877C] truncate">
-                      {step.metric || (step.status === 'running' ? 'En cours' : 'En attente')}
-                    </p>
+                    {moodLabel}
+                  </h1>
+                  <p className="text-xs text-[var(--text-secondary)]">
+                    Score calculé sur vos comptes, alertes et protections actives.
+                  </p>
+                  <div className="flex flex-wrap items-center justify-center sm:justify-start gap-x-3 gap-y-1 text-xs text-[var(--text-muted)]">
+                    <button
+                      type="button"
+                      onClick={() => setCrisisOpen(true)}
+                      className="text-[var(--danger)] hover:underline transition-colors cursor-pointer"
+                    >
+                      Aide d’urgence
+                    </button>
+                    <span aria-hidden="true">·</span>
+                    <button
+                      type="button"
+                      onClick={() => onNavigate('control')}
+                      className="hover:text-[var(--accent)] transition-colors cursor-pointer font-mono"
+                    >
+                      {monitoringSettings.autoScanEnabled
+                        ? `Prochain scan ${formatRelativeNextScanFr(monitoringSettings.nextAutoScanAtMs)}`
+                        : 'Vérification manuelle'}
+                    </button>
                   </div>
                 </div>
-              ))}
+              </div>
+
+              <div className="pt-1">
+                <button
+                  type="button"
+                  onClick={() => void runRealVerificationScan()}
+                  disabled={isScanning}
+                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full text-xs font-semibold bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-contrast)] transition-colors cursor-pointer disabled:opacity-60"
+                >
+                  {isScanning ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <Shield className="w-3.5 h-3.5" aria-hidden="true" />
+                  )}
+                  <span>{isScanning ? 'Vérification en cours…' : 'Lancer une vérification'}</span>
+                </button>
+              </div>
             </div>
-          )}
+
+            {/* Single Next-Priority Card */}
+            <div className="lg:col-span-7">
+              <div
+                aria-label="Priorité du moment"
+                data-testid="next-priority-card"
+                className={`rounded-3xl border p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${
+                  nextPriority.urgency === 'critical'
+                    ? 'bg-[#B93822]/[0.06] dark:bg-[#E05A47]/[0.08] border-[#B93822]/30 dark:border-[#E05A47]/35'
+                    : 'bg-[var(--bg-surface)] border-[var(--border-subtle)]'
+                }`}
+              >
+                <div className="space-y-1 min-w-0">
+                  <p
+                    className={`text-xs font-mono font-medium ${
+                      nextPriority.urgency === 'critical'
+                        ? 'text-[var(--danger)]'
+                        : 'text-[var(--accent)]'
+                    }`}
+                  >
+                    {nextPriority.kicker}
+                  </p>
+                  <h2 className="font-display text-lg font-medium text-[var(--text-primary)]">
+                    {nextPriority.title}
+                  </h2>
+                  <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+                    {nextPriority.detail}
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (nextPriority.openCrisisModal) {
+                      setCrisisOpen(true);
+                    } else {
+                      onNavigate(nextPriority.targetSection, nextPriority.targetTool);
+                    }
+                  }}
+                  className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-full text-xs font-semibold bg-[var(--text-primary)] text-[var(--bg-canvas)] hover:opacity-90 transition-opacity whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <span>{nextPriority.ctaLabel}</span>
+                  <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+          </div>
         </section>
       )}
 
-      {/* Live Deep Multi-Phase Scan Progress Ribbon */}
+      {/* Live Scan Progress Ribbon */}
       {(scanProgress.active || (scanProgress.logs.length > 0 && isScanning)) && (
         <section
           aria-live="polite"
-          aria-label="Progression du scan complet"
+          aria-label="Progression de la vérification"
           className="py-5 space-y-3"
         >
           <div className="flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5 text-sm font-medium text-[#F2EFE9]">
-              <Loader2 className="w-4 h-4 text-[#38C693] animate-spin shrink-0" aria-hidden="true" />
-              <span>{scanProgress.stageLabel || 'Scan approfondi en cours...'}</span>
+            <div className="flex items-center gap-2.5 text-sm font-medium text-[var(--text-primary)]">
+              <Loader2 className="w-4 h-4 text-[var(--accent)] animate-spin shrink-0" aria-hidden="true" />
+              <span>{scanProgress.stageLabel || 'Vérification en cours…'}</span>
             </div>
-            <span className="text-xs font-mono tabular-nums text-[#38C693]">
+            <span className="text-xs font-mono tabular-nums text-[var(--accent)]">
               {scanProgress.percent}%
             </span>
           </div>
-          <div className="h-1 w-full bg-[#221F1B] overflow-hidden">
+          <div className="h-1.5 w-full rounded-full bg-[var(--bg-elevated)] overflow-hidden">
             <div
-              className="h-full bg-[#38C693] transition-all duration-300"
+              className="h-full bg-[var(--accent)] transition-all duration-300"
               style={{ width: `${Math.min(100, Math.max(4, scanProgress.percent))}%` }}
             />
           </div>
           {scanProgress.logs.length > 0 && (
-            <div className="pt-1 space-y-1 max-h-28 overflow-y-auto font-mono text-[11px] text-[#9B9488]">
-              <div className="flex items-center gap-1.5 text-[#7B756B]">
-                <Terminal className="w-3 h-3 text-[#38C693]" aria-hidden="true" />
+            <div className="pt-1 space-y-1 max-h-28 overflow-y-auto font-mono text-[11px] text-[var(--text-muted)]">
+              <div className="flex items-center gap-1.5">
+                <Terminal className="w-3 h-3 text-[var(--accent)]" aria-hidden="true" />
                 <span>Journal en direct</span>
               </div>
               {scanProgress.logs.slice(-5).map((line, i) => (
@@ -332,165 +479,105 @@ export function DashboardView({ onNavigate, onOpenTutorial }: DashboardViewProps
         </section>
       )}
 
-      {/* Subtle Scheduled Encrypted Google Drive Backup Ribbon */}
+      {/* Scheduled Encrypted Google Drive Backup Ribbon */}
       {driveBackupDue && (
         <button
           type="button"
           onClick={() => onNavigate('tools', 'vault')}
-          className="w-full py-4 px-2 -mx-2 hover:bg-[#141311] flex items-center justify-between gap-4 text-left transition-colors cursor-pointer group"
+          className="w-full py-4 px-2 -mx-2 hover:bg-[var(--bg-elevated)]/60 rounded-2xl flex items-center justify-between gap-4 text-left transition-colors cursor-pointer group"
         >
           <div className="flex items-center gap-3.5 min-w-0">
-            <HardDrive className="w-4 h-4 text-[#38C693] shrink-0" aria-hidden="true" />
+            <HardDrive className="w-4 h-4 text-[var(--accent)] shrink-0" aria-hidden="true" />
             <div className="min-w-0">
-              <p className="text-sm font-medium text-[#F2EFE9]">
+              <p className="text-sm font-medium text-[var(--text-primary)]">
                 Sauvegarde chiffrée Google Drive prête
               </p>
-              <p className="text-xs text-[#8E877C] truncate">
+              <p className="text-xs text-[var(--text-muted)] truncate">
                 Export AES-256-GCM vers Vigilys Backups
               </p>
             </div>
           </div>
-          <ArrowUpRight className="w-4 h-4 text-[#38C693] shrink-0 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" aria-hidden="true" />
+          <ArrowUpRight
+            className="w-4 h-4 text-[var(--accent)] shrink-0 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5"
+            aria-hidden="true"
+          />
         </button>
       )}
 
-      {/* Single Calm Next-Priority Ribbon */}
-      {(hasRealData || radioSilence.active || summary.criticalAlerts > 0) && (
-        <section
-          aria-label="Priorité du moment"
-          data-testid="next-priority-card"
-          className={`py-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${
-            nextPriority.urgency === 'critical'
-              ? 'bg-gradient-to-r from-[#E05A47]/[0.07] via-transparent to-transparent'
-              : ''
-          }`}
-        >
-          <div className="space-y-0.5 min-w-0">
-            <p
-              className={`text-xs font-medium ${
-                nextPriority.urgency === 'critical' ? 'text-[#E05A47]' : 'text-[#38C693]'
-              }`}
-            >
-              {nextPriority.kicker}
-            </p>
-            <p className="font-display text-base font-medium text-[#F2EFE9]">
-              {nextPriority.title}
-            </p>
-            <p className="text-xs text-[#8E877C]">{nextPriority.detail}</p>
-          </div>
+      {/* 2. Four Clickable Pillar Cards */}
+      <section aria-label="Piliers de sécurité" className="py-7 space-y-4">
+        <div className="flex items-baseline justify-between gap-3">
+          <h2 className="font-display text-lg font-medium text-[var(--text-primary)]">
+            Vos 4 piliers
+          </h2>
+          <span className="text-xs text-[var(--text-muted)]">
+            Accès direct aux outils réels
+          </span>
+        </div>
 
-          <button
-            type="button"
-            onClick={() => {
-              if (nextPriority.openCrisisModal) {
-                setCrisisOpen(true);
-              } else {
-                onNavigate(nextPriority.targetSection, nextPriority.targetTool);
-              }
-            }}
-            className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-full text-xs font-semibold bg-[#38C693] hover:bg-[#49D3A2] text-[#0E0D0C] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <span>{nextPriority.ctaLabel}</span>
-            <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
-          </button>
-        </section>
-      )}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          {pillars.map((pillar) => {
+            const Icon = pillar.icon;
+            return (
+              <button
+                key={pillar.id}
+                type="button"
+                onClick={() => onNavigate(pillar.targetSection, pillar.targetTool)}
+                className="group text-left rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--accent)] p-4 space-y-3 transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="w-8 h-8 rounded-full bg-[var(--bg-elevated)] text-[var(--accent)] flex items-center justify-center shrink-0">
+                    <Icon className="w-4 h-4" aria-hidden="true" />
+                  </span>
+                  <span
+                    className={`px-2.5 py-0.5 rounded-full text-[11px] font-mono font-medium ${pillarBadgeStyle(pillar.status)}`}
+                  >
+                    {pillar.metric}
+                  </span>
+                </div>
 
-      {/* Interactive Living Protection Circuit linking Comptes, Clés & Coffre, Tunnel & IP, and Fuites */}
-      <ConnectedSecurityMap
-        onNavigate={onNavigate}
-        ipDnsRisk={ipDnsState.risk}
-        ipDnsChecked={ipDnsState.checked}
-      />
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-sm font-semibold text-[var(--text-primary)] group-hover:text-[var(--accent)] transition-colors">
+                      {pillar.title}
+                    </p>
+                    <ArrowUpRight
+                      className="w-3.5 h-3.5 text-[var(--text-muted)] group-hover:text-[var(--accent)] shrink-0"
+                      aria-hidden="true"
+                    />
+                  </div>
+                  <p className="text-xs text-[var(--text-muted)] leading-snug">
+                    {pillar.detail}
+                  </p>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </section>
 
-      {/* Seamless Inline Live IP Drift & DNS Gateway Surveillance Flow */}
+      {/* 3. Compact IP / WebRTC / DoH Surveillance Widget */}
       <ProactiveIpDnsWidget
         onOpenNetwork={() => onNavigate('tools', 'network')}
         onStatusSync={handleIpDnsSync}
       />
 
-      {/* Real Score Evolution Chart — seamlessly integrated below hairline */}
+      {/* 4. Lazy-Loaded Score History Chart (loads Recharts only when history exists) */}
       {visibleHistory.length > 0 && (
-        <section aria-label="Évolution réelle du score" className="pt-7 space-y-4">
-          <div className="flex items-center justify-between gap-4">
-            <div className="flex items-baseline gap-3">
-              <h2 className="font-display text-lg font-medium text-[#F2EFE9]">Évolution</h2>
-              <span className="text-xs font-mono tabular-nums text-[#8E877C]">
-                {visibleHistory.length} mesure{visibleHistory.length > 1 ? 's' : ''}
-              </span>
+        <Suspense
+          fallback={
+            <div className="pt-7 flex items-center gap-2 text-xs font-mono text-[var(--text-muted)]">
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--accent)]" aria-hidden="true" />
+              <span>Chargement du graphique…</span>
             </div>
-
-            <div className="flex items-center gap-1 shrink-0">
-              {([7, 14, 30] as const).map((days) => (
-                <button
-                  key={days}
-                  type="button"
-                  onClick={() => setChartRange(days)}
-                  className={`px-2.5 py-1 text-xs font-medium rounded-full transition-colors font-mono tabular-nums cursor-pointer ${
-                    chartRange === days
-                      ? 'bg-[#1D1B18] text-[#F2EFE9]'
-                      : 'text-[#8E877C] hover:text-[#CFC8BC]'
-                  }`}
-                >
-                  {days}j
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="h-52 w-full" data-testid="thirty-day-score-chart">
-            <ResponsiveContainer width="100%" height="100%">
-              <AreaChart
-                data={visibleHistory}
-                margin={{ top: 10, right: 12, left: -20, bottom: 0 }}
-              >
-                <defs>
-                  <linearGradient id="humanSageFill" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#38C693" stopOpacity={0.28} />
-                    <stop offset="95%" stopColor="#38C693" stopOpacity={0} />
-                  </linearGradient>
-                </defs>
-                <XAxis
-                  dataKey="dateLabel"
-                  tick={{ fontSize: 11, fill: '#9B9488' }}
-                  axisLine={false}
-                  tickLine={false}
-                />
-                <YAxis
-                  domain={[0, 100]}
-                  ticks={[0, 50, 100]}
-                  tick={{ fontSize: 11, fill: '#9B9488' }}
-                  axisLine={false}
-                  tickLine={false}
-                />
-                <ReferenceLine y={80} stroke="#38C693" strokeDasharray="4 4" strokeOpacity={0.4} />
-                <Tooltip
-                  content={({ active, payload }) => {
-                    if (!active || !payload || payload.length === 0) return null;
-                    const pt = payload[0].payload as { fullDate: string; score: number };
-                    return (
-                      <div className="rounded-xl border border-[#3A352E] bg-[#161513] px-3 py-2 text-xs">
-                        <p className="text-[#9B9488]">{pt.fullDate}</p>
-                        <p className="font-display text-base font-medium text-[#F2EFE9] tabular-nums">
-                          {pt.score}/100
-                        </p>
-                      </div>
-                    );
-                  }}
-                />
-                <Area
-                  type="monotone"
-                  dataKey="score"
-                  stroke="#38C693"
-                  strokeWidth={2.5}
-                  fill="url(#humanSageFill)"
-                  dot={{ r: 4, fill: '#38C693', strokeWidth: 0 }}
-                  isAnimationActive={false}
-                />
-              </AreaChart>
-            </ResponsiveContainer>
-          </div>
-        </section>
+          }
+        >
+          <ScoreHistoryChart
+            data={visibleHistory}
+            range={chartRange}
+            onRangeChange={setChartRange}
+          />
+        </Suspense>
       )}
 
       <CrisisResponseModal
@@ -501,3 +588,5 @@ export function DashboardView({ onNavigate, onOpenTutorial }: DashboardViewProps
     </div>
   );
 }
+
+export default DashboardView;

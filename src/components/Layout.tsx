@@ -7,8 +7,10 @@ import {
   Leaf,
   Lock,
   LogOut,
+  Moon,
   Shield,
   Sliders,
+  Sun,
   WifiOff,
   X,
 } from 'lucide-react';
@@ -47,6 +49,8 @@ export function Layout({
     user,
     profile,
     summary,
+    theme,
+    toggleTheme,
     isCloudConnected,
     syncingCloud,
     toasts,
@@ -68,20 +72,20 @@ export function Layout({
     .toUpperCase();
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#0E0D0C] text-[#F2EFE9]">
-      {/* Minimal 3-Zone Obsidian Top Bar (No theme toggle, single emergency Radio Silence + Lock) */}
-      <header className="sticky top-0 z-30 h-15 bg-[#0E0D0C]/94 backdrop-blur-md border-b border-[#1E1C19]">
+    <div className="min-h-screen flex flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)]">
+      {/* 3-Zone Top Bar */}
+      <header className="sticky top-0 z-30 h-15 bg-[#F6F4EF]/94 dark:bg-[#0E0D0C]/94 backdrop-blur-md border-b border-[var(--border-subtle)]">
         <div className="max-w-6xl mx-auto h-full px-4 sm:px-8 flex items-center justify-between gap-4 sm:gap-8">
           {/* Zone 1: Brand Wordmark */}
           <button
             type="button"
             onClick={() => onNavigate('overview')}
-            className="inline-flex items-center gap-2.5 whitespace-nowrap shrink-0 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#38C693] rounded-lg"
+            className="inline-flex items-center gap-2.5 whitespace-nowrap shrink-0 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] rounded-lg"
           >
-            <span className="w-7 h-7 rounded-full bg-[#38C693] text-[#0E0D0C] flex items-center justify-center shrink-0">
+            <span className="w-7 h-7 rounded-full bg-[var(--accent)] text-[var(--accent-contrast)] flex items-center justify-center shrink-0">
               <Leaf className="w-3.5 h-3.5" aria-hidden="true" />
             </span>
-            <span className="font-display text-xl font-medium tracking-tight text-[#F2EFE9]">
+            <span className="font-display text-xl font-medium tracking-tight text-[var(--text-primary)]">
               Vigilys
             </span>
           </button>
@@ -99,27 +103,29 @@ export function Layout({
                   {idx > 0 && (
                     <span
                       aria-hidden="true"
-                      className="w-5 h-px bg-[#26231F] shrink-0"
+                      className="w-5 h-px bg-[var(--border-strong)] shrink-0"
                     />
                   )}
                   <button
                     type="button"
                     onClick={() => onNavigate(item.id)}
                     aria-current={isActive ? 'page' : undefined}
-                    className={`relative h-full px-1 inline-flex items-center gap-1.5 text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                      isActive ? 'text-[#F2EFE9]' : 'text-[#8E877C] hover:text-[#F2EFE9]'
+                    className={`relative h-full px-1 inline-flex items-center gap-1.5 text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] rounded ${
+                      isActive
+                        ? 'text-[var(--text-primary)]'
+                        : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
                     }`}
                   >
                     <span>{item.label}</span>
                     {hasAlerts && (
-                      <span className="text-[11px] font-mono tabular-nums text-[#E05A47] font-semibold">
+                      <span className="text-[11px] font-mono tabular-nums text-[var(--danger)] font-semibold">
                         {summary.activeAlerts}
                       </span>
                     )}
                     {isActive && (
                       <span
                         aria-hidden="true"
-                        className="absolute bottom-0 inset-x-0 h-[2px] rounded-full bg-[#38C693] vigilys-underline-grow"
+                        className="absolute bottom-0 inset-x-0 h-[2px] rounded-full bg-[var(--accent)] vigilys-underline-grow"
                       />
                     )}
                   </button>
@@ -128,7 +134,7 @@ export function Layout({
             })}
           </nav>
 
-          {/* Zone 3: Calm Guide + Lock + Account (Radio Silence only shown in header when active) */}
+          {/* Zone 3: Guide + Theme Toggle + Lock + Account */}
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             {radioSilence.active && (
               <button
@@ -137,7 +143,7 @@ export function Layout({
                 onClick={deactivateRadioSilence}
                 aria-label="Quitter le Mode Silence Radio"
                 title="Mode Silence Radio actif · Cliquer pour rétablir"
-                className="w-9 h-9 rounded-full inline-flex items-center justify-center bg-[#E05A47] text-white transition-colors cursor-pointer shrink-0 disabled:opacity-50"
+                className="w-9 h-9 rounded-full inline-flex items-center justify-center bg-[var(--danger)] text-white transition-colors cursor-pointer shrink-0 disabled:opacity-50"
               >
                 <WifiOff className="w-4 h-4 shrink-0" aria-hidden="true" />
               </button>
@@ -150,24 +156,39 @@ export function Layout({
                 onClick={onOpenTutorial}
                 aria-label="Ouvrir le guide simple de l'application"
                 title="Guide pas-à-pas"
-                className="h-9 px-2.5 sm:px-3 rounded-full inline-flex items-center gap-1.5 text-xs font-medium text-[#CFC8BC] hover:bg-[#191815] hover:text-white transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                className="h-9 px-2.5 sm:px-3 rounded-full inline-flex items-center gap-1.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] transition-colors cursor-pointer whitespace-nowrap shrink-0"
               >
-                <BookOpen className="w-3.5 h-3.5 text-[#38C693] shrink-0" aria-hidden="true" />
+                <BookOpen className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" aria-hidden="true" />
                 <span className="hidden sm:inline">Guide</span>
               </button>
             )}
 
             <button
               type="button"
+              data-testid="theme-toggle-btn"
+              onClick={() => void toggleTheme()}
+              aria-label={theme === 'dark' ? 'Passer en mode clair' : 'Passer en mode sombre'}
+              title={theme === 'dark' ? 'Mode clair' : 'Mode sombre'}
+              className="w-9 h-9 rounded-full inline-flex items-center justify-center text-[var(--text-muted)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] transition-colors cursor-pointer shrink-0"
+            >
+              {theme === 'dark' ? (
+                <Sun className="w-4 h-4" aria-hidden="true" />
+              ) : (
+                <Moon className="w-4 h-4" aria-hidden="true" />
+              )}
+            </button>
+
+            <button
+              type="button"
               onClick={() => lockWorkspaceNow()}
               aria-label="Verrouiller l'application"
               title="Verrouiller maintenant"
-              className="w-9 h-9 rounded-full inline-flex items-center justify-center text-[#9B9488] hover:bg-[#191815] hover:text-white transition-colors cursor-pointer shrink-0"
+              className="w-9 h-9 rounded-full inline-flex items-center justify-center text-[var(--text-muted)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] transition-colors cursor-pointer shrink-0"
             >
               <Lock className="w-4 h-4" aria-hidden="true" />
             </button>
 
-            <span className="h-4 w-px bg-[#221F1B] mx-0.5" aria-hidden="true" />
+            <span className="h-4 w-px bg-[var(--border-subtle)] mx-0.5" aria-hidden="true" />
 
             {isCloudConnected ? (
               <div className="flex items-center gap-1">
@@ -179,7 +200,7 @@ export function Layout({
                     className="w-8 h-8 rounded-full object-cover"
                   />
                 ) : (
-                  <span className="w-8 h-8 rounded-full bg-[#38C693] text-[#0E0D0C] text-xs font-semibold flex items-center justify-center">
+                  <span className="w-8 h-8 rounded-full bg-[var(--accent)] text-[var(--accent-contrast)] text-xs font-semibold flex items-center justify-center">
                     {initials}
                   </span>
                 )}
@@ -187,7 +208,7 @@ export function Layout({
                   type="button"
                   onClick={() => void signOutAccount()}
                   aria-label="Déconnecter"
-                  className="w-8 h-8 rounded-full inline-flex items-center justify-center text-[#8E877C] hover:text-white cursor-pointer"
+                  className="w-8 h-8 rounded-full inline-flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
                 >
                   <LogOut className="w-4 h-4" aria-hidden="true" />
                 </button>
@@ -209,7 +230,7 @@ export function Layout({
         <div
           role="status"
           data-testid="radio-silence-banner"
-          className="bg-[#B84A32] text-white px-4 py-2.5 text-xs no-print"
+          className="bg-[#B93822] text-white px-4 py-2.5 text-xs no-print"
         >
           <div className="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-2">
             <span className="inline-flex items-center gap-2 font-medium">
@@ -229,7 +250,7 @@ export function Layout({
               <button
                 type="button"
                 onClick={deactivateRadioSilence}
-                className="px-3 py-1 rounded-full bg-white text-[#B84A32] font-semibold cursor-pointer"
+                className="px-3 py-1 rounded-full bg-white text-[#B93822] font-semibold cursor-pointer"
               >
                 Rétablir
               </button>
@@ -238,7 +259,7 @@ export function Layout({
         </div>
       )}
 
-      {/* Main Continuous Obsidian Canvas */}
+      {/* Main Continuous Canvas */}
       <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-8 pt-5 pb-24 md:py-8">
         {children}
       </main>
@@ -246,22 +267,33 @@ export function Layout({
       {/* Mobile Compact Bottom Dock */}
       <nav
         aria-label="Navigation mobile"
-        className="md:hidden fixed bottom-0 inset-x-0 z-30 h-14 bg-[#0E0D0C]/95 backdrop-blur-md border-t border-[#1E1C19] px-2 flex items-center justify-around no-print"
+        className="md:hidden fixed bottom-0 inset-x-0 z-30 h-14 bg-[#F6F4EF]/95 dark:bg-[#0E0D0C]/95 backdrop-blur-md border-t border-[var(--border-subtle)] px-2 flex items-center justify-around no-print"
       >
         {NAV_ITEMS.map((item) => {
           const Icon = item.icon;
           const isActive = item.matches.includes(activeSection);
+          const hasAlerts = item.id === 'connect' && summary.activeAlerts > 0;
           return (
             <button
               key={item.id}
               type="button"
               onClick={() => onNavigate(item.id)}
               aria-current={isActive ? 'page' : undefined}
-              className={`flex flex-col items-center justify-center gap-0.5 min-w-[72px] h-11 rounded-xl text-[11px] font-medium transition-colors ${
-                isActive ? 'text-[#38C693]' : 'text-[#8E877C]'
+              className={`relative flex flex-col items-center justify-center gap-0.5 min-w-[72px] h-11 rounded-xl text-[11px] font-medium transition-colors cursor-pointer ${
+                isActive ? 'text-[var(--accent)]' : 'text-[var(--text-muted)]'
               }`}
             >
-              <Icon className="w-4 h-4" aria-hidden="true" />
+              <span className="relative inline-flex">
+                <Icon className="w-4 h-4" aria-hidden="true" />
+                {hasAlerts && (
+                  <span
+                    aria-label={`${summary.activeAlerts} alerte${summary.activeAlerts > 1 ? 's' : ''} active${summary.activeAlerts > 1 ? 's' : ''}`}
+                    className="absolute -top-1.5 -right-2.5 min-w-[16px] h-4 px-1 rounded-full bg-[var(--danger)] text-white text-[10px] font-mono tabular-nums font-semibold flex items-center justify-center leading-none"
+                  >
+                    {summary.activeAlerts > 99 ? '99+' : summary.activeAlerts}
+                  </span>
+                )}
+              </span>
               <span>{item.label}</span>
             </button>
           );
@@ -274,21 +306,21 @@ export function Layout({
           role="alert"
           aria-live="assertive"
           data-testid="live-alert-banner"
-          className="fixed top-20 right-4 sm:right-6 z-40 w-[calc(100vw-2rem)] max-w-sm bg-white dark:bg-[#1D1B18] border border-[#C25438]/40 dark:border-[#E57A61]/40 rounded-3xl p-4 shadow-xl space-y-3 no-print"
+          className="fixed top-20 right-4 sm:right-6 z-40 w-[calc(100vw-2rem)] max-w-sm bg-[var(--bg-surface)] border border-[#B93822]/40 dark:border-[#E05A47]/40 rounded-3xl p-4 shadow-xl space-y-3 no-print"
         >
           <div className="flex items-start justify-between gap-3">
             <div className="flex items-start gap-3 min-w-0">
-              <span className="w-9 h-9 rounded-full bg-[#C25438]/12 dark:bg-[#E57A61]/15 text-[#B84A32] dark:text-[#E57A61] flex items-center justify-center shrink-0 mt-0.5">
+              <span className="w-9 h-9 rounded-full bg-[#B93822]/12 dark:bg-[#E05A47]/15 text-[var(--danger)] flex items-center justify-center shrink-0 mt-0.5">
                 <AlertTriangle className="w-4 h-4" aria-hidden="true" />
               </span>
               <div className="min-w-0">
-                <p className="text-[10px] font-mono uppercase tracking-wide text-[#B84A32] dark:text-[#E57A61] font-semibold">
+                <p className="text-[10px] font-mono uppercase tracking-wide text-[var(--danger)] font-semibold">
                   Alerte temps réel
                 </p>
-                <p className="text-sm font-semibold text-[#1F1D1A] dark:text-[#F2EFE9] leading-snug mt-0.5">
+                <p className="text-sm font-semibold text-[var(--text-primary)] leading-snug mt-0.5">
                   {liveAlertBanner.title}
                 </p>
-                <p className="text-xs text-[#756E64] dark:text-[#A39B8F] truncate mt-0.5">
+                <p className="text-xs text-[var(--text-muted)] truncate mt-0.5">
                   {liveAlertBanner.source} · {liveAlertBanner.exposedData.slice(0, 2).join(', ')}
                 </p>
               </div>
@@ -297,7 +329,7 @@ export function Layout({
               type="button"
               onClick={dismissLiveAlertBanner}
               aria-label="Fermer l'alerte"
-              className="w-7 h-7 rounded-full inline-flex items-center justify-center text-[#8C8478] hover:text-[#1F1D1A] dark:hover:text-white cursor-pointer shrink-0"
+              className="w-7 h-7 rounded-full inline-flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer shrink-0"
             >
               <X className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
@@ -307,7 +339,7 @@ export function Layout({
             <button
               type="button"
               onClick={dismissLiveAlertBanner}
-              className="px-3 py-1.5 rounded-full text-xs font-medium text-[#756E64] hover:text-[#1F1D1A] dark:hover:text-white cursor-pointer"
+              className="px-3 py-1.5 rounded-full text-xs font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
             >
               Ignorer
             </button>
@@ -321,7 +353,7 @@ export function Layout({
                 }
                 onNavigate('journal');
               }}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold bg-[#1F1D1A] dark:bg-[#F2EFE9] text-[#F7F4EE] dark:text-[#141311] cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold bg-[var(--text-primary)] text-[var(--bg-canvas)] cursor-pointer"
             >
               <span>Voir l’enquête</span>
               <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
@@ -330,16 +362,16 @@ export function Layout({
         </div>
       )}
 
-      {/* Subtle Minimal Toast */}
+      {/* Subtle Minimal Toast Stack */}
       {toasts.length > 0 && (
         <div
           aria-live="polite"
-          className="fixed bottom-16 md:bottom-6 right-4 sm:right-6 z-50 no-print"
+          className="fixed bottom-16 md:bottom-6 right-4 sm:right-6 z-50 flex flex-col gap-2 no-print"
         >
           {toasts.map((toast) => (
             <div
               key={toast.id}
-              className="bg-[#1F1D1A] dark:bg-[#F2EFE9] text-[#F7F4EE] dark:text-[#141311] rounded-full px-4 py-2.5 shadow-lg flex items-center gap-3 text-xs font-medium"
+              className="bg-[#1B1917] dark:bg-[#F2EFE9] text-[#F6F4EF] dark:text-[#0E0D0C] rounded-full px-4 py-2.5 shadow-lg flex items-center gap-3 text-xs font-medium"
             >
               <span>{toast.title}</span>
               <button
@@ -348,7 +380,7 @@ export function Layout({
                 aria-label="Fermer"
                 className="opacity-70 hover:opacity-100 cursor-pointer"
               >
-                <X className="w-3.5 h-3.5" />
+                <X className="w-3.5 h-3.5" aria-hidden="true" />
               </button>
             </div>
           ))}

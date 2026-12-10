@@ -27,8 +27,6 @@ import {
   Smartphone,
   Trash2,
   UserCheck,
-  Wrench,
-  Zap,
 } from 'lucide-react';
 import { useSecurity } from '../../context/SecurityContext';
 import type { NavSection, PasswordStrengthTier, ToolTab } from '../../types/security';
@@ -43,8 +41,8 @@ import {
   auditPasswordManagerCsv,
   type ZeroKnowledgeImportSummary,
 } from '../../utils/passwordImport';
+import { findPlatformEntry, getOfficialPlatformSecurityUrl } from '../../utils/platformDirectory';
 import { AccountIdentityMesh } from '../AccountIdentityMesh';
-import { CyberAttackSimulator } from '../CyberAttackSimulator';
 import { GoogleSignInButton } from '../GoogleSignInButton';
 import { VisualRing } from '../VisualRing';
 
@@ -87,6 +85,7 @@ export function ConnectView({ onNavigate }: ConnectViewProps) {
     isCloudConnected,
     syncingCloud,
     signInWithGoogle,
+    requestGoogleWorkspaceAccess,
     syncGoogleWorkspaceServices,
     addConnectedService,
     removeConnectedService,
@@ -97,12 +96,6 @@ export function ConnectView({ onNavigate }: ConnectViewProps) {
     updateUnifiedProfile,
     addSocialPlatformAudit,
     batchImportPasswordAudit,
-    hardenAllWeakPasswords,
-    enableAllServices2FA,
-    resolveAllActiveAlerts,
-    enableAllExtensionRules,
-    removeAllExposedBrokers,
-    hardenAllSocialChecks,
     pushToast,
   } = useSecurity();
 
@@ -113,7 +106,6 @@ export function ConnectView({ onNavigate }: ConnectViewProps) {
   const [importingCsv, setImportingCsv] = useState(false);
   const [dragOver, setDragOver] = useState(false);
   const [lastImport, setLastImport] = useState<ZeroKnowledgeImportSummary | null>(null);
-  const [securingAll, setSecuringAll] = useState(false);
 
   const [filterMode, setFilterMode] = useState<AccountFilterMode>('all');
   const [searchQuery, setSearchQuery] = useState('');
@@ -161,21 +153,8 @@ export function ConnectView({ onNavigate }: ConnectViewProps) {
     [profile, brokers, services, alerts, socialAudits, vaultItems, googleServices, googleWorkspaceConnected]
   );
 
-  const handleSecureAllAccounts = async () => {
-    setSecuringAll(true);
-    try {
-      if (portfolio.weakOrReusedCount > 0) {
-        await hardenAllWeakPasswords();
-      }
-      if (portfolio.without2FACount > 0) {
-        await enableAllServices2FA();
-      }
-      setShieldPulseNonce((n) => n + 1);
-      pushToast({ title: 'Tous vos comptes ont été renforcés', severity: 'success' });
-    } finally {
-      setSecuringAll(false);
-    }
-  };
+  // Honest 6-point defensive checklist (no fake 1-click remediation of external accounts)
+  const checklistControls = useMemo(() => validation.controls.slice(0, 6), [validation.controls]);
 
   const handleCsvFile = async (file: File | null | undefined) => {
     if (!file) return;
@@ -276,38 +255,75 @@ export function ConnectView({ onNavigate }: ConnectViewProps) {
     setEditingProfile(false);
   };
 
-  const handleAction = async (action: RemediationActionId) => {
+  const handleChecklistNavigate = async (action?: RemediationActionId) => {
     switch (action) {
       case 'connect_google':
-        await signInWithGoogle();
+        if (isCloudConnected && !googleWorkspaceConnected) {
+          await requestGoogleWorkspaceAccess();
+        } else {
+          await signInWithGoogle();
+        }
         break;
       case 'harden_passwords':
-        await hardenAllWeakPasswords();
+        onNavigate('tools', 'passwords');
         break;
       case 'enable_services_2fa':
-        await enableAllServices2FA();
+        servicesSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
         break;
       case 'remove_exposed_brokers':
-        await removeAllExposedBrokers();
+      case 'harden_social_all':
+      case 'enable_extension_all':
+        onNavigate('tools', 'privacy');
         break;
       case 'resolve_active_alerts':
-        await resolveAllActiveAlerts();
-        break;
-      case 'harden_social_all':
-        await hardenAllSocialChecks();
-        break;
-      case 'enable_extension_all':
-        await enableAllExtensionRules();
+        onNavigate('journal');
         break;
       case 'open_twofactor':
       case 'enable_account_2fa':
-        onNavigate('tools', 'twofactor');
-        break;
       case 'open_vault':
         onNavigate('tools', 'vault');
         break;
       default:
+        onNavigate('tools', 'passwords');
         break;
+    }
+  };
+
+  const getChecklistGuidance = (
+    id: string
+  ): { actionLabel: string; action: RemediationActionId } => {
+    switch (id) {
+      case 'val_google':
+        return {
+          actionLabel: googleWorkspaceConnected ? 'Synchronisé' : 'Connecter Google',
+          action: 'connect_google',
+        };
+      case 'val_passwords':
+        return {
+          actionLabel: 'Générateur de mots de passe',
+          action: 'harden_passwords',
+        };
+      case 'val_services_2fa':
+        return {
+          actionLabel: 'Vérifier mes comptes',
+          action: 'enable_services_2fa',
+        };
+      case 'val_breaches':
+        return {
+          actionLabel: 'Voir les fuites',
+          action: 'resolve_active_alerts',
+        };
+      case 'val_extension':
+        return {
+          actionLabel: 'Configurer le bouclier',
+          action: 'enable_extension_all',
+        };
+      case 'val_account_vault':
+      default:
+        return {
+          actionLabel: 'Ouvrir Coffre & 2FA',
+          action: 'open_vault',
+        };
     }
   };
 
@@ -317,7 +333,7 @@ export function ConnectView({ onNavigate }: ConnectViewProps) {
     services.some((s) => s.name.toLowerCase() === searchQuery.trim().toLowerCase());
 
   return (
-    <div className="divide-y divide-[#221F1B]" data-testid="security-hub-view">
+    <div className="divide-y divide-[var(--border-subtle)]" data-testid="security-hub-view">
       {/* Hidden Global CSV Input */}
       <input
         ref={fileInputRef}
@@ -338,10 +354,10 @@ export function ConnectView({ onNavigate }: ConnectViewProps) {
             sublabel={`${validation.passedCount}/${validation.totalCount}`}
           />
           <div className="space-y-1">
-            <h1 className="font-display text-2xl sm:text-3xl font-medium text-[#F2EFE9]">
+            <h1 className="font-display text-2xl sm:text-3xl font-medium text-[var(--text-primary)]">
               Mes comptes
             </h1>
-            <p className="text-xs font-mono tabular-nums text-[#8E877C]">
+            <p className="text-xs font-mono tabular-nums text-[var(--text-muted)]">
               Google {portfolio.googleConnectedCount}/{portfolio.googleTotalCount}
               {' · '}
               {portfolio.securedCount}/{portfolio.totalServices} protégé{portfolio.securedCount > 1 ? 's' : ''}
@@ -355,16 +371,12 @@ export function ConnectView({ onNavigate }: ConnectViewProps) {
           {portfolio.needsAttentionCount > 0 && (
             <button
               type="button"
-              data-testid="accounts-secure-all-btn"
-              disabled={securingAll}
-              onClick={() => void handleSecureAllAccounts()}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-full text-xs font-semibold bg-[#38C693] hover:bg-[#49D3A2] text-[#0E0D0C] transition-colors cursor-pointer whitespace-nowrap disabled:opacity-60"
+              onClick={() => onNavigate('tools', 'passwords')}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-full text-xs font-semibold bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-contrast)] transition-colors cursor-pointer whitespace-nowrap"
             >
-              <Zap className="w-3.5 h-3.5" aria-hidden="true" />
+              <KeyRound className="w-3.5 h-3.5" aria-hidden="true" />
               <span>
-                {securingAll
-                  ? 'Renforcement...'
-                  : `Tout sécuriser (${portfolio.needsAttentionCount})`}
+                Renforcer ({portfolio.needsAttentionCount})
               </span>
             </button>
           )}
@@ -374,7 +386,7 @@ export function ConnectView({ onNavigate }: ConnectViewProps) {
               type="button"
               onClick={() => void syncGoogleWorkspaceServices()}
               disabled={auditingGoogleServices}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-full text-xs font-medium border border-[#2F2B25] text-[#F2EFE9] hover:bg-[#191815] transition-colors cursor-pointer whitespace-nowrap"
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-full text-xs font-medium border border-[var(--border-strong)] text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] transition-colors cursor-pointer whitespace-nowrap"
             >
               <RefreshCw
                 className={`w-3.5 h-3.5 ${auditingGoogleServices ? 'animate-spin' : ''}`}
@@ -384,9 +396,11 @@ export function ConnectView({ onNavigate }: ConnectViewProps) {
             </button>
           ) : (
             <GoogleSignInButton
-              onClick={() => void signInWithGoogle()}
+              onClick={() =>
+                void (isCloudConnected ? requestGoogleWorkspaceAccess() : signInWithGoogle())
+              }
               disabled={auditingGoogleServices}
-              label="Connecter Google"
+              label={isCloudConnected ? 'Activer audit Google' : 'Connecter Google'}
             />
           )}
 
@@ -394,10 +408,10 @@ export function ConnectView({ onNavigate }: ConnectViewProps) {
             type="button"
             disabled={importingCsv}
             onClick={() => fileInputRef.current?.click()}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-medium border border-[#2F2B25] text-[#CFC8BC] hover:text-white hover:border-[#38C693]/50 transition-colors cursor-pointer whitespace-nowrap disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-medium border border-[var(--border-strong)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--accent)] transition-colors cursor-pointer whitespace-nowrap disabled:opacity-50"
           >
-            <FileUp className="w-3.5 h-3.5 text-[#38C693]" aria-hidden="true" />
-            <span>{importingCsv ? 'Audit...' : 'Importer CSV'}</span>
+            <FileUp className="w-3.5 h-3.5 text-[var(--accent)]" aria-hidden="true" />
+            <span>{importingCsv ? 'Audit…' : 'Importer CSV'}</span>
           </button>
         </div>
       </section>
@@ -424,6 +438,8 @@ export function ConnectView({ onNavigate }: ConnectViewProps) {
         onGoogleAction={() => {
           if (googleWorkspaceConnected) {
             onNavigate('control');
+          } else if (isCloudConnected) {
+            void requestGoogleWorkspaceAccess();
           } else {
             void signInWithGoogle();
           }
@@ -437,14 +453,13 @@ export function ConnectView({ onNavigate }: ConnectViewProps) {
       {/* 3. UNIFIED 2-COLUMN LIVE ACCOUNTS WORKSPACE */}
       <section
         ref={servicesSectionRef}
-        className="py-7 grid grid-cols-1 lg:grid-cols-12 divide-y lg:divide-y-0 lg:divide-x divide-[#221F1B]"
+        className="py-7 grid grid-cols-1 lg:grid-cols-12 divide-y lg:divide-y-0 lg:divide-x divide-[var(--border-subtle)]"
       >
-        {/* LEFT (8 cols): Interactive Services Directory + 1-Tap Quick-Add + Live Health Inspector */}
+        {/* LEFT (8 cols): Interactive Services Directory + Suivi manuel */}
         <div className="lg:col-span-8 pb-7 lg:pb-0 lg:pr-8 space-y-5">
-          {/* Header + Filter Tabs + Search */}
           <div className="space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="flex flex-wrap items-center gap-x-5 gap-y-2 border-b border-[#221F1B] pb-2 sm:flex-1">
+              <div className="flex flex-wrap items-center gap-x-5 gap-y-2 border-b border-[var(--border-subtle)] pb-2 sm:flex-1">
                 {(
                   [
                     { id: 'all', label: 'Tous', count: portfolio.totalServices },
@@ -461,17 +476,19 @@ export function ConnectView({ onNavigate }: ConnectViewProps) {
                       onClick={() => setFilterMode(tab.id)}
                       aria-pressed={active}
                       className={`relative pb-2 -mb-[9px] text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                        active ? 'text-[#F2EFE9]' : 'text-[#8E877C] hover:text-[#CFC8BC]'
+                        active
+                          ? 'text-[var(--text-primary)]'
+                          : 'text-[var(--text-muted)] hover:text-[var(--text-secondary)]'
                       }`}
                     >
                       <span>{tab.label}</span>
-                      <span className="ml-1.5 font-mono tabular-nums text-[11px] opacity-70">
+                      <span className="ml-1.5 font-mono tabular-nums text-[11px] opacity-75">
                         {tab.count}
                       </span>
                       {active && (
                         <span
                           aria-hidden="true"
-                          className="absolute bottom-0 inset-x-0 h-[2px] rounded-full bg-[#38C693] vigilys-underline-grow"
+                          className="absolute bottom-0 inset-x-0 h-[2px] rounded-full bg-[var(--accent)] vigilys-underline-grow"
                         />
                       )}
                     </button>
@@ -482,35 +499,40 @@ export function ConnectView({ onNavigate }: ConnectViewProps) {
               <button
                 type="button"
                 onClick={() => setShowAddAccount((v) => !v)}
-                className="self-start sm:self-auto inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium border border-[#2F2B25] text-[#CFC8BC] hover:text-white hover:border-[#38C693]/50 transition-colors cursor-pointer shrink-0"
+                aria-expanded={showAddAccount}
+                className="self-start sm:self-auto inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium border border-[var(--border-strong)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--accent)] transition-colors cursor-pointer shrink-0"
               >
-                <Plus className="w-3.5 h-3.5 text-[#38C693]" aria-hidden="true" />
+                <Plus className="w-3.5 h-3.5 text-[var(--accent)]" aria-hidden="true" />
                 <span>{showAddAccount ? 'Fermer' : 'Compte perso'}</span>
               </button>
             </div>
 
+            <p className="text-[11px] text-[var(--text-muted)]">
+              Suivi manuel : utilisez les boutons « Marquer fort » / « 2FA vérifiée » après avoir effectué la modification sur le site officiel du service.
+            </p>
+
             {/* Live Search / Instant Add Bar */}
-            <div className="flex items-center gap-2">
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
               <div className="relative flex-1 min-w-0">
                 <Search
-                  className="w-3.5 h-3.5 text-[#756E64] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                  className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
                   aria-hidden="true"
                 />
                 <input
                   type="search"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Rechercher ou ajouter un service (ex: Netflix, Banque, Steam...)"
+                  placeholder="Rechercher ou ajouter un service (ex: Netflix, Banque, Steam…)"
                   aria-label="Rechercher ou ajouter un service"
                   data-testid="accounts-search-input"
-                  className="w-full pl-9 pr-4 py-2 text-xs rounded-full border border-[#26231F] bg-[#131210] text-[#F2EFE9] placeholder:text-[#756E64] focus:outline-none focus:border-[#38C693] transition-colors"
+                  className="w-full pl-9 pr-4 py-2 text-xs rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)] transition-colors"
                 />
               </div>
               {searchQuery.trim().length > 0 && !searchHasExactMatch && (
                 <button
                   type="button"
                   onClick={() => void handleQuickAddFromSearch()}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold bg-[#38C693] text-[#0E0D0C] hover:bg-[#49D3A2] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                  className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold bg-[var(--accent)] text-[var(--accent-contrast)] hover:bg-[var(--accent-hover)] transition-colors cursor-pointer whitespace-nowrap shrink-0"
                 >
                   <Plus className="w-3.5 h-3.5" aria-hidden="true" />
                   <span>Ajouter « {searchQuery.trim().slice(0, 18)} »</span>
@@ -522,17 +544,17 @@ export function ConnectView({ onNavigate }: ConnectViewProps) {
             {showAddAccount && (
               <form
                 onSubmit={(e) => void handleAddAccount(e)}
-                className="py-3 border-y border-[#221F1B] space-y-3 vigilys-view-glide"
+                className="py-3 border-y border-[var(--border-subtle)] space-y-3 vigilys-view-glide"
               >
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <input
                     type="text"
                     value={svcName}
                     onChange={(e) => setSvcName(e.target.value)}
-                    placeholder="Nom du service (ex. Crédit Agricole, Steam...)"
+                    placeholder="Nom du service (ex. Crédit Agricole, Steam…)"
                     aria-label="Nom du compte"
                     required
-                    className="px-3.5 py-2 text-xs rounded-xl border border-[#26231F] bg-[#131210] text-[#F2EFE9] focus:outline-none focus:border-[#38C693]"
+                    className="px-3.5 py-2 text-xs rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
                   />
                   <input
                     type="email"
@@ -540,11 +562,11 @@ export function ConnectView({ onNavigate }: ConnectViewProps) {
                     onChange={(e) => setSvcEmail(e.target.value)}
                     placeholder="Email associé"
                     aria-label="Email du compte"
-                    className="px-3.5 py-2 text-xs rounded-xl border border-[#26231F] bg-[#131210] text-[#F2EFE9] focus:outline-none focus:border-[#38C693]"
+                    className="px-3.5 py-2 text-xs rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
                   />
                 </div>
                 <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     {(['weak', 'fair', 'strong'] as const).map((tier) => (
                       <button
                         key={tier}
@@ -552,8 +574,8 @@ export function ConnectView({ onNavigate }: ConnectViewProps) {
                         onClick={() => setSvcStrength(tier)}
                         className={`px-3 py-1 rounded-full text-xs font-medium cursor-pointer transition-colors ${
                           svcStrength === tier
-                            ? 'bg-[#F2EFE9] text-[#0E0D0C]'
-                            : 'text-[#8E877C] border border-[#2A2723] hover:text-[#F2EFE9]'
+                            ? 'bg-[var(--text-primary)] text-[var(--bg-canvas)]'
+                            : 'text-[var(--text-muted)] border border-[var(--border-strong)] hover:text-[var(--text-primary)]'
                         }`}
                       >
                         {tier === 'weak' ? 'Faible' : tier === 'fair' ? 'Moyen' : 'Fort'}
@@ -565,8 +587,8 @@ export function ConnectView({ onNavigate }: ConnectViewProps) {
                       aria-pressed={svc2FA}
                       className={`inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-medium cursor-pointer transition-colors ${
                         svc2FA
-                          ? 'bg-[#38C693] text-[#0E0D0C]'
-                          : 'text-[#8E877C] border border-[#2A2723] hover:text-[#F2EFE9]'
+                          ? 'bg-[var(--accent)] text-[var(--accent-contrast)]'
+                          : 'text-[var(--text-muted)] border border-[var(--border-strong)] hover:text-[var(--text-primary)]'
                       }`}
                     >
                       {svc2FA ? <Lock className="w-3 h-3" /> : <LockOpen className="w-3 h-3" />}
@@ -576,7 +598,7 @@ export function ConnectView({ onNavigate }: ConnectViewProps) {
 
                   <button
                     type="submit"
-                    className="px-4 py-1.5 rounded-full text-xs font-semibold bg-[#38C693] hover:bg-[#49D3A2] text-[#0E0D0C] cursor-pointer"
+                    className="px-4 py-1.5 rounded-full text-xs font-semibold bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-contrast)] cursor-pointer"
                   >
                     Enregistrer
                   </button>
@@ -585,12 +607,12 @@ export function ConnectView({ onNavigate }: ConnectViewProps) {
             )}
           </div>
 
-          {/* 1-Tap Quick-Add Service Strip (Hairline-Divided) */}
+          {/* 1-Tap Quick-Add Service Strip */}
           <div className="space-y-2">
-            <p className="text-[11px] font-mono text-[#7B756B]">
-              Ajout rapide en 1 tap · cliquez pour relier ou inspecter
+            <p className="text-[11px] font-mono text-[var(--text-muted)]">
+              Ajout rapide · cliquez pour suivre un compte
             </p>
-            <div className="grid grid-cols-3 sm:grid-cols-5 lg:grid-cols-9 border-y border-[#221F1B] divide-x divide-y sm:divide-y lg:divide-y-0 divide-[#221F1B]">
+            <div className="grid grid-cols-3 sm:grid-cols-5 lg:grid-cols-9 border-y border-[var(--border-subtle)] divide-x divide-y sm:divide-y lg:divide-y-0 divide-[var(--border-subtle)]">
               {QUICK_APP_PRESETS.map((preset) => {
                 const Icon = preset.icon;
                 const connected = services.some(
@@ -605,16 +627,16 @@ export function ConnectView({ onNavigate }: ConnectViewProps) {
                     data-testid={`quick-app-${preset.id}`}
                     className={`py-3 px-2 flex flex-col items-center gap-1.5 transition-all duration-200 cursor-pointer ${
                       connected
-                        ? 'bg-[#38C693]/[0.08] text-[#38C693]'
-                        : 'bg-transparent text-[#8E877C] hover:bg-[#141311] hover:text-[#F2EFE9]'
+                        ? 'bg-[#0F7A57]/[0.08] dark:bg-[#38C693]/[0.08] text-[var(--accent)]'
+                        : 'bg-transparent text-[var(--text-muted)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]'
                     }`}
                   >
                     {connected ? (
-                      <Check className="w-3.5 h-3.5 text-[#38C693]" aria-hidden="true" />
+                      <Check className="w-3.5 h-3.5 text-[var(--accent)]" aria-hidden="true" />
                     ) : (
                       <Icon className="w-3.5 h-3.5" aria-hidden="true" />
                     )}
-                    <span className="text-[11px] font-medium text-[#F2EFE9] truncate max-w-full">
+                    <span className="text-[11px] font-medium text-[var(--text-primary)] truncate max-w-full">
                       {preset.name.replace('Apple ', '')}
                     </span>
                   </button>
@@ -626,33 +648,37 @@ export function ConnectView({ onNavigate }: ConnectViewProps) {
           {/* Live Scored Accounts List with Expandable Inline Security Inspector */}
           {filteredServices.length === 0 ? (
             <div className="py-10 flex flex-col items-center justify-center gap-2 text-center">
-              <Shield className="w-5 h-5 text-[#4E4942]" aria-hidden="true" />
-              <p className="text-xs text-[#8E877C]">
+              <Shield className="w-5 h-5 text-[var(--text-muted)]" aria-hidden="true" />
+              <p className="text-xs text-[var(--text-muted)]">
                 {services.length === 0
                   ? 'Cliquez sur un service ci-dessus ou importez votre CSV pour démarrer l’audit.'
                   : 'Aucun compte ne correspond à ce filtre.'}
               </p>
             </div>
           ) : (
-            <div className="divide-y divide-[#1D1B18]" data-testid="accounts-list">
+            <div className="divide-y divide-[var(--border-subtle)]" data-testid="accounts-list">
               {filteredServices.map(({ service: svc, health }) => {
                 const expanded = expandedServiceId === svc.id;
+                const platformEntry = findPlatformEntry(svc.name);
+                const officialSecurityUrl =
+                  health.officialSecurityUrl || getOfficialPlatformSecurityUrl(svc.name);
+
                 const barTone =
                   health.tier === 'strong'
-                    ? 'bg-[#38C693]'
+                    ? 'bg-[var(--accent)]'
                     : health.tier === 'watch'
-                      ? 'bg-[#E8A849]'
-                      : 'bg-[#E05A47]';
+                      ? 'bg-[#8F5A0C] dark:bg-[#E8A849]'
+                      : 'bg-[var(--danger)]';
                 const textTone =
                   health.tier === 'strong'
-                    ? 'text-[#38C693]'
+                    ? 'text-[var(--accent)]'
                     : health.tier === 'watch'
-                      ? 'text-[#E8A849]'
-                      : 'text-[#E05A47]';
+                      ? 'text-[#8F5A0C] dark:text-[#E8A849]'
+                      : 'text-[var(--danger)]';
 
                 return (
                   <div key={svc.id} className="py-3.5 transition-colors">
-                    <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-3">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                       {/* Expandable Service Identity + Live Health Meter */}
                       <button
                         type="button"
@@ -660,14 +686,14 @@ export function ConnectView({ onNavigate }: ConnectViewProps) {
                           setExpandedServiceId((prev) => (prev === svc.id ? null : svc.id))
                         }
                         aria-expanded={expanded}
-                        className="flex-1 min-w-[180px] flex items-center gap-3.5 text-left cursor-pointer group"
+                        className="flex-1 min-w-0 flex items-center gap-3.5 text-left cursor-pointer group"
                       >
                         <div className="min-w-0 flex-1">
                           <div className="flex items-baseline gap-2">
-                            <span className="text-sm font-medium text-[#F2EFE9] group-hover:text-white truncate">
+                            <span className="text-sm font-medium text-[var(--text-primary)] truncate">
                               {svc.name}
                             </span>
-                            <span className="text-[11px] font-mono text-[#756E64] hidden sm:inline">
+                            <span className="text-[11px] font-mono text-[var(--text-muted)] hidden sm:inline">
                               {svc.category}
                             </span>
                             <span className={`text-[11px] font-mono tabular-nums ${textTone}`}>
@@ -676,13 +702,13 @@ export function ConnectView({ onNavigate }: ConnectViewProps) {
                           </div>
 
                           <div className="mt-1.5 flex items-center gap-3">
-                            <div className="h-1 w-24 sm:w-32 bg-[#1E1C19] rounded-full overflow-hidden shrink-0">
+                            <div className="h-1.5 w-24 sm:w-32 bg-[var(--bg-elevated)] rounded-full overflow-hidden shrink-0">
                               <div
                                 className={`h-full rounded-full transition-all duration-500 vigilys-ease-out ${barTone}`}
                                 style={{ width: `${Math.max(8, health.score)}%` }}
                               />
                             </div>
-                            <span className="text-[11px] font-mono text-[#8E877C] truncate">
+                            <span className="text-[11px] font-mono text-[var(--text-muted)] truncate">
                               {svc.accountEmail}
                               {svc.passwordReused ? ' · réutilisé' : ''}
                             </span>
@@ -690,45 +716,45 @@ export function ConnectView({ onNavigate }: ConnectViewProps) {
                         </div>
 
                         <ChevronDown
-                          className={`w-4 h-4 text-[#756E64] shrink-0 transition-transform duration-200 ${
-                            expanded ? 'rotate-180 text-[#38C693]' : ''
+                          className={`w-4 h-4 text-[var(--text-muted)] shrink-0 transition-transform duration-200 ${
+                            expanded ? 'rotate-180 text-[var(--accent)]' : ''
                           }`}
                           aria-hidden="true"
                         />
                       </button>
 
-                      {/* Clear Tactile Password & 2FA Controls */}
-                      <div className="flex items-center gap-1.5 shrink-0">
+                      {/* Honest Manual Tracking Controls */}
+                      <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                         <button
                           type="button"
                           onClick={() => void hardenServicePassword(svc.id)}
-                          aria-label={`Mot de passe ${svc.name}`}
+                          aria-label={`Suivi manuel mot de passe ${svc.name}`}
                           title={
                             health.needsPasswordUpgrade
-                              ? 'Renforcer le mot de passe'
-                              : 'Mot de passe fort'
+                              ? 'Suivi manuel : marquer le mot de passe comme vérifié/fort'
+                              : 'Mot de passe marqué comme fort (suivi manuel)'
                           }
                           className={`h-8 px-2.5 rounded-full inline-flex items-center gap-1.5 text-[11px] font-medium cursor-pointer transition-colors ${
                             !health.needsPasswordUpgrade
-                              ? 'bg-[#38C693]/15 text-[#38C693]'
-                              : 'bg-[#E05A47]/15 text-[#E05A47] hover:bg-[#E05A47]/25'
+                              ? 'bg-[#0F7A57]/12 dark:bg-[#38C693]/15 text-[var(--accent)]'
+                              : 'bg-[#B93822]/12 dark:bg-[#E05A47]/15 text-[var(--danger)] hover:opacity-85'
                           }`}
                         >
                           <KeyRound className="w-3 h-3" aria-hidden="true" />
-                          <span className="hidden sm:inline">
-                            {health.needsPasswordUpgrade ? 'Faible' : 'Fort'}
+                          <span>
+                            {health.needsPasswordUpgrade ? 'Marquer vérifié' : 'Clé forte'}
                           </span>
                         </button>
 
                         <button
                           type="button"
                           onClick={() => void toggleService2FA(svc.id)}
-                          aria-label={`Basculer 2FA pour ${svc.name}`}
-                          title={svc.twoFactorEnabled ? '2FA active' : 'Activer la 2FA'}
+                          aria-label={`Suivi manuel 2FA pour ${svc.name}`}
+                          title="Suivi manuel : basculer l’état 2FA vérifié"
                           className={`h-8 px-2.5 rounded-full inline-flex items-center gap-1.5 text-[11px] font-medium cursor-pointer transition-colors ${
                             svc.twoFactorEnabled
-                              ? 'bg-[#38C693]/15 text-[#38C693]'
-                              : 'bg-[#1D1B18] text-[#8E877C] hover:text-[#F2EFE9]'
+                              ? 'bg-[#0F7A57]/12 dark:bg-[#38C693]/15 text-[var(--accent)]'
+                              : 'bg-[var(--bg-elevated)] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
                           }`}
                         >
                           {svc.twoFactorEnabled ? (
@@ -736,54 +762,66 @@ export function ConnectView({ onNavigate }: ConnectViewProps) {
                           ) : (
                             <LockOpen className="w-3 h-3" aria-hidden="true" />
                           )}
-                          <span>2FA</span>
+                          <span>{svc.twoFactorEnabled ? '2FA vérifiée' : '2FA'}</span>
                         </button>
 
                         <button
                           type="button"
                           onClick={() => void removeConnectedService(svc.id)}
                           aria-label={`Supprimer ${svc.name}`}
-                          className="w-8 h-8 rounded-full inline-flex items-center justify-center text-[#756E64] hover:text-[#E05A47] transition-colors cursor-pointer"
+                          className="w-8 h-8 rounded-full inline-flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--danger)] transition-colors cursor-pointer"
                         >
                           <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                         </button>
                       </div>
                     </div>
 
-                    {/* Inline Expandable Security Inspector (Zero Modals, Pure Fluid Flow) */}
+                    {/* Inline Expandable Security Inspector */}
                     {expanded && (
                       <div
                         data-testid={`account-inspector-${svc.id}`}
-                        className="mt-3 pt-3 border-t border-[#1D1B18] flex flex-wrap items-center justify-between gap-3 text-xs vigilys-view-glide"
+                        className="mt-3 pt-3 border-t border-[var(--border-subtle)] flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs vigilys-view-glide"
                       >
                         <div className="space-y-0.5 min-w-0">
-                          <p className={`font-medium ${textTone}`}>{health.statusLabel}</p>
-                          <p className="text-[#9B9488]">{health.nextStepLabel}</p>
+                          <p className={`font-medium ${textTone}`}>
+                            {health.statusLabel} · <span className="font-normal text-[var(--text-muted)]">Suivi manuel</span>
+                          </p>
+                          <p className="text-[var(--text-secondary)]">{health.nextStepLabel}</p>
                         </div>
 
                         <div className="flex flex-wrap items-center gap-3">
-                          {(health.needsPasswordUpgrade || health.needs2FA) && (
-                            <button
-                              type="button"
-                              onClick={async () => {
-                                if (health.needsPasswordUpgrade) await hardenServicePassword(svc.id);
-                                if (health.needs2FA) await toggleService2FA(svc.id);
-                              }}
-                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-semibold bg-[#38C693] text-[#0E0D0C] hover:bg-[#49D3A2] transition-colors cursor-pointer"
-                            >
-                              <Wrench className="w-3 h-3" aria-hidden="true" />
-                              <span>Sécuriser ce compte</span>
-                            </button>
-                          )}
-
-                          {health.officialSecurityUrl && (
+                          {platformEntry?.passwordChangeUrl && health.needsPasswordUpgrade && (
                             <a
-                              href={health.officialSecurityUrl}
+                              href={platformEntry.passwordChangeUrl}
                               target="_blank"
                               rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1 text-[11px] font-medium text-[#CFC8BC] hover:text-[#38C693] transition-colors"
+                              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-[11px] font-semibold bg-[var(--accent)] text-[var(--accent-contrast)] hover:bg-[var(--accent-hover)] transition-colors"
                             >
-                              <span>Sécurité officielle</span>
+                              <span>Changer le mot de passe</span>
+                              <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                            </a>
+                          )}
+
+                          {platformEntry?.twoFactorUrl && health.needs2FA && (
+                            <a
+                              href={platformEntry.twoFactorUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-[11px] font-medium border border-[var(--border-strong)] text-[var(--text-primary)] hover:border-[var(--accent)] transition-colors"
+                            >
+                              <span>Activer la 2FA officielle</span>
+                              <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                            </a>
+                          )}
+
+                          {officialSecurityUrl && (
+                            <a
+                              href={officialSecurityUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--accent)] transition-colors"
+                            >
+                              <span>Page sécurité officielle</span>
                               <ExternalLink className="w-3 h-3" aria-hidden="true" />
                             </a>
                           )}
@@ -791,7 +829,7 @@ export function ConnectView({ onNavigate }: ConnectViewProps) {
                           <button
                             type="button"
                             onClick={() => onNavigate('control')}
-                            className="inline-flex items-center gap-1 text-[11px] font-medium text-[#8E877C] hover:text-[#F2EFE9] transition-colors cursor-pointer"
+                            className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
                           >
                             <span>Prouver via Gmail</span>
                             <ArrowUpRight className="w-3 h-3" aria-hidden="true" />
@@ -807,17 +845,17 @@ export function ConnectView({ onNavigate }: ConnectViewProps) {
         </div>
 
         {/* RIGHT (4 cols): Unified Identity, Monitored Emails & Zero-Knowledge CSV Import */}
-        <div className="lg:col-span-4 pt-7 lg:pt-0 lg:pl-8 divide-y divide-[#221F1B]">
+        <div className="lg:col-span-4 pt-7 lg:pt-0 lg:pl-8 divide-y divide-[var(--border-subtle)]">
           {/* Identity & Emails */}
           <div className="pb-6 space-y-4">
             <div className="flex items-center justify-between gap-2">
               <div>
-                <h2 className="font-display text-base sm:text-lg font-medium text-[#F2EFE9]">
+                <h2 className="font-display text-base sm:text-lg font-medium text-[var(--text-primary)]">
                   Identité &amp; Emails ({monitoredEmails.length})
                 </h2>
-                <p className="text-[11px] font-mono text-[#8E877C] mt-0.5">
+                <p className="text-[11px] font-mono text-[var(--text-muted)] mt-0.5">
                   {syncingCloud
-                    ? 'Synchronisation...'
+                    ? 'Synchronisation…'
                     : isCloudConnected
                       ? 'Synchronisé Cloud'
                       : 'Local · Google pour sync'}
@@ -830,9 +868,9 @@ export function ConnectView({ onNavigate }: ConnectViewProps) {
                   setProfileEmailDraft(profile.email);
                   setEditingProfile((v) => !v);
                 }}
-                className="inline-flex items-center gap-1.5 text-xs font-medium text-[#CFC8BC] hover:text-[#38C693] transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--accent)] transition-colors cursor-pointer"
               >
-                <UserCheck className="w-3.5 h-3.5 text-[#38C693]" aria-hidden="true" />
+                <UserCheck className="w-3.5 h-3.5 text-[var(--accent)]" aria-hidden="true" />
                 <span>{editingProfile ? 'Fermer' : 'Modifier'}</span>
               </button>
             </div>
@@ -848,7 +886,7 @@ export function ConnectView({ onNavigate }: ConnectViewProps) {
                   onChange={(e) => setProfileNameDraft(e.target.value)}
                   placeholder="Nom du profil"
                   aria-label="Nom du profil unique"
-                  className="w-full px-3.5 py-2 text-xs rounded-xl border border-[#26231F] bg-[#131210] text-[#F2EFE9] focus:outline-none focus:border-[#38C693]"
+                  className="w-full px-3.5 py-2 text-xs rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
                 />
                 <input
                   type="email"
@@ -856,26 +894,26 @@ export function ConnectView({ onNavigate }: ConnectViewProps) {
                   onChange={(e) => setProfileEmailDraft(e.target.value)}
                   placeholder="Email principal (optionnel)"
                   aria-label="Email principal du profil"
-                  className="w-full px-3.5 py-2 text-xs font-mono rounded-xl border border-[#26231F] bg-[#131210] text-[#F2EFE9] focus:outline-none focus:border-[#38C693]"
+                  className="w-full px-3.5 py-2 text-xs font-mono rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
                 />
                 <button
                   type="submit"
-                  className="w-full py-2 rounded-full text-xs font-semibold bg-[#38C693] text-[#0E0D0C] cursor-pointer"
+                  className="w-full py-2 rounded-full text-xs font-semibold bg-[var(--accent)] text-[var(--accent-contrast)] cursor-pointer"
                 >
                   Enregistrer
                 </button>
               </form>
             ) : (
-              <div className="py-2.5 border-y border-[#1D1B18] flex items-center justify-between gap-2 text-xs">
+              <div className="py-2.5 border-y border-[var(--border-subtle)] flex items-center justify-between gap-2 text-xs">
                 <div className="min-w-0">
-                  <p className="font-semibold text-[#F2EFE9] truncate">
+                  <p className="font-semibold text-[var(--text-primary)] truncate">
                     {profile.displayName || 'Profil Vigilys'}
                   </p>
-                  <p className="font-mono text-[11px] text-[#8E877C] truncate">
+                  <p className="font-mono text-[11px] text-[var(--text-muted)] truncate">
                     {profile.email || 'Aucun email principal'}
                   </p>
                 </div>
-                <span className="text-[11px] font-mono text-[#38C693] shrink-0">Actif</span>
+                <span className="text-[11px] font-mono text-[var(--accent)] shrink-0">Actif</span>
               </div>
             )}
 
@@ -887,35 +925,35 @@ export function ConnectView({ onNavigate }: ConnectViewProps) {
                 onChange={(e) => setNewEmail(e.target.value)}
                 placeholder="Ajouter un email à surveiller"
                 aria-label="Ajouter un email à surveiller"
-                className="flex-1 min-w-0 px-3.5 py-2 text-xs font-mono rounded-full border border-[#26231F] bg-[#131210] text-[#F2EFE9] placeholder:text-[#756E64] focus:outline-none focus:border-[#38C693]"
+                className="flex-1 min-w-0 px-3.5 py-2 text-xs font-mono rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)]"
               />
               <button
                 type="submit"
                 aria-label="Ajouter l'email"
-                className="w-9 h-9 rounded-full inline-flex items-center justify-center bg-[#F2EFE9] hover:bg-white text-[#0E0D0C] shrink-0 cursor-pointer transition-colors"
+                className="w-9 h-9 rounded-full inline-flex items-center justify-center bg-[var(--text-primary)] text-[var(--bg-canvas)] hover:opacity-90 shrink-0 cursor-pointer transition-opacity"
               >
                 <Plus className="w-4 h-4" aria-hidden="true" />
               </button>
             </form>
 
             {monitoredEmails.length === 0 ? (
-              <div className="py-3 flex items-center gap-2 text-xs text-[#7B756B]">
+              <div className="py-3 flex items-center gap-2 text-xs text-[var(--text-muted)]">
                 <AtSign className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                <span>Surveillez vos emails contre les fuites Dark Web</span>
+                <span>Surveillez vos emails contre les fuites publiques</span>
               </div>
             ) : (
-              <ul className="divide-y divide-[#1C1A17]">
+              <ul className="divide-y divide-[var(--border-subtle)]">
                 {monitoredEmails.map((id) => (
                   <li
                     key={id}
                     className="py-2.5 flex items-center justify-between gap-2 text-xs"
                   >
                     <div className="min-w-0">
-                      <p className="font-mono text-[#F2EFE9] truncate">{id}</p>
+                      <p className="font-mono text-[var(--text-primary)] truncate">{id}</p>
                       <button
                         type="button"
                         onClick={() => onNavigate('journal')}
-                        className="text-[10px] font-mono text-[#38C693] hover:underline cursor-pointer"
+                        className="text-[10px] font-mono text-[var(--accent)] hover:underline cursor-pointer"
                       >
                         Veille active · voir fuites →
                       </button>
@@ -925,7 +963,7 @@ export function ConnectView({ onNavigate }: ConnectViewProps) {
                       onClick={() => void removeMonitoredIdentifier(id)}
                       aria-label={`Supprimer ${id}`}
                       title="Supprimer cet email"
-                      className="w-7 h-7 rounded-full inline-flex items-center justify-center text-[#756E64] hover:text-[#E05A47] transition-colors cursor-pointer shrink-0"
+                      className="w-7 h-7 rounded-full inline-flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--danger)] transition-colors cursor-pointer shrink-0"
                     >
                       <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                     </button>
@@ -949,13 +987,13 @@ export function ConnectView({ onNavigate }: ConnectViewProps) {
               void handleCsvFile(e.dataTransfer.files?.[0]);
             }}
             className={`pt-6 space-y-3 transition-colors ${
-              dragOver ? 'bg-[#38C693]/[0.07]' : ''
+              dragOver ? 'bg-[#0F7A57]/[0.07] dark:bg-[#38C693]/[0.07] rounded-2xl p-3' : ''
             }`}
           >
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <KeyRound className="w-3.5 h-3.5 text-[#38C693]" aria-hidden="true" />
-                <h3 className="font-display text-sm font-medium text-[#F2EFE9]">
+                <KeyRound className="w-3.5 h-3.5 text-[var(--accent)]" aria-hidden="true" />
+                <h3 className="font-display text-sm font-medium text-[var(--text-primary)]">
                   Audit CSV 100% local
                 </h3>
               </div>
@@ -963,28 +1001,28 @@ export function ConnectView({ onNavigate }: ConnectViewProps) {
                 href="https://passwords.google.com/options"
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 text-[11px] text-[#8E877C] hover:text-[#F2EFE9] transition-colors"
+                className="inline-flex items-center gap-1 text-[11px] text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors"
               >
                 <span>Exporter Google</span>
                 <ExternalLink className="w-3 h-3" aria-hidden="true" />
               </a>
             </div>
 
-            <p className="text-[11px] font-mono text-[#7B756B]">
+            <p className="text-[11px] font-mono text-[var(--text-muted)]">
               Glissez un CSV Chrome, iCloud, Bitwarden ou 1Password · 0 mot de passe stocké
             </p>
 
             {lastImport && (
-              <div className="pt-2 border-t border-[#1D1B18] space-y-1 text-[11px] font-mono">
-                <p className="inline-flex items-center gap-1.5 text-[#38C693]">
+              <div className="pt-2 border-t border-[var(--border-subtle)] space-y-1 text-[11px] font-mono">
+                <p className="inline-flex items-center gap-1.5 text-[var(--accent)]">
                   <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
                   <span>
                     {lastImport.source} · {lastImport.importedCount} audités
                   </span>
                 </p>
-                <p className="tabular-nums text-[#8E877C]">
+                <p className="tabular-nums text-[var(--text-muted)]">
                   Faibles {lastImport.weakCount} · Réutilisés {lastImport.reusedCount} ·{' '}
-                  <span className={lastImport.breachedCount > 0 ? 'text-[#E05A47]' : ''}>
+                  <span className={lastImport.breachedCount > 0 ? 'text-[var(--danger)]' : ''}>
                     Fuites {lastImport.breachedCount}
                   </span>
                 </p>
@@ -994,69 +1032,79 @@ export function ConnectView({ onNavigate }: ConnectViewProps) {
         </div>
       </section>
 
-      {/* 4. UNIFIED 6-POINT VALIDATION RAIL */}
-      <section aria-label="Validation" className="py-7 space-y-4">
-        <div className="flex items-baseline justify-between gap-3">
-          <h2 className="font-display text-lg font-medium text-[#F2EFE9]">Validation</h2>
-          <span className="text-xs font-mono tabular-nums text-[#8E877C]">
+      {/* 4. HONEST 6-POINT DEFENSIVE CHECKLIST (No fake attacks or fake 1-click remediation) */}
+      <section aria-label="Liste de contrôle défensive" className="py-7 space-y-4">
+        <div className="flex flex-wrap items-baseline justify-between gap-3">
+          <div>
+            <h2 className="font-display text-lg font-medium text-[var(--text-primary)]">
+              Contrôles de protection (6 points)
+            </h2>
+            <p className="text-xs text-[var(--text-muted)] mt-0.5">
+              État réel de vos protections locales et de vos comptes enregistrés.
+            </p>
+          </div>
+          <span className="text-xs font-mono tabular-nums text-[var(--text-muted)]">
             {validation.passedCount}/{validation.totalCount} contrôles validés
           </span>
         </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 border-y border-[#221F1B] divide-y lg:divide-y-0 divide-x divide-[#221F1B]">
-          {validation.controls.map((ctrl) => (
-            <div
-              key={ctrl.id}
-              className="p-4 flex flex-col items-center text-center gap-2 transition-colors hover:bg-[#131210]"
-            >
-              <span
-                className={`w-7 h-7 rounded-full flex items-center justify-center ${
-                  ctrl.status === 'passed'
-                    ? 'text-[#38C693]'
-                    : ctrl.status === 'warning'
-                      ? 'text-[#E8A849]'
-                      : ctrl.status === 'failed'
-                        ? 'text-[#E05A47]'
-                        : 'text-[#6E685F]'
-                }`}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+          {checklistControls.map((ctrl) => {
+            const guide = getChecklistGuidance(ctrl.id);
+            const toneClass =
+              ctrl.status === 'passed'
+                ? 'text-[var(--accent)]'
+                : ctrl.status === 'warning'
+                  ? 'text-[#8F5A0C] dark:text-[#E8A849]'
+                  : ctrl.status === 'failed'
+                    ? 'text-[var(--danger)]'
+                    : 'text-[var(--text-muted)]';
+
+            return (
+              <div
+                key={ctrl.id}
+                className="p-4 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] flex items-start justify-between gap-3"
               >
-                {ctrl.status === 'passed' ? (
-                  <Check className="w-4 h-4" aria-hidden="true" />
-                ) : ctrl.status === 'warning' ? (
-                  <AlertTriangle className="w-4 h-4" aria-hidden="true" />
-                ) : ctrl.status === 'failed' ? (
-                  <ShieldAlert className="w-4 h-4" aria-hidden="true" />
-                ) : (
-                  <Minus className="w-4 h-4" aria-hidden="true" />
-                )}
-              </span>
-
-              <div>
-                <p className="text-xs font-medium text-[#F2EFE9]">{ctrl.title}</p>
-                <p className="text-[11px] font-mono tabular-nums text-[#8E877C] mt-0.5">
-                  {ctrl.metric}
-                </p>
+                <div className="flex items-start gap-3 min-w-0">
+                  <span className={`mt-0.5 shrink-0 ${toneClass}`}>
+                    {ctrl.status === 'passed' ? (
+                      <Check className="w-4 h-4" aria-hidden="true" />
+                    ) : ctrl.status === 'warning' ? (
+                      <AlertTriangle className="w-4 h-4" aria-hidden="true" />
+                    ) : ctrl.status === 'failed' ? (
+                      <ShieldAlert className="w-4 h-4" aria-hidden="true" />
+                    ) : (
+                      <Minus className="w-4 h-4" aria-hidden="true" />
+                    )}
+                  </span>
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex items-center gap-2">
+                      <p className="text-sm font-medium text-[var(--text-primary)] truncate">
+                        {ctrl.title}
+                      </p>
+                      <span className="text-[11px] font-mono tabular-nums text-[var(--text-muted)]">
+                        {ctrl.metric}
+                      </span>
+                    </div>
+                    {ctrl.status !== 'passed' && (
+                      <button
+                        type="button"
+                        onClick={() => void handleChecklistNavigate(guide.action)}
+                        className="inline-flex items-center gap-1 text-xs font-medium text-[var(--accent)] hover:underline cursor-pointer"
+                      >
+                        <span>{guide.actionLabel}</span>
+                        <ArrowUpRight className="w-3 h-3" aria-hidden="true" />
+                      </button>
+                    )}
+                  </div>
+                </div>
               </div>
-
-              {ctrl.remediationAction && ctrl.status !== 'passed' && (
-                <button
-                  type="button"
-                  onClick={() => void handleAction(ctrl.remediationAction!)}
-                  className="inline-flex items-center gap-1 text-[11px] font-medium text-[#38C693] hover:text-[#49D3A2] cursor-pointer whitespace-nowrap transition-colors"
-                >
-                  <Wrench className="w-3 h-3" aria-hidden="true" />
-                  <span>{ctrl.remediationLabel}</span>
-                </button>
-              )}
-            </div>
-          ))}
+            );
+          })}
         </div>
       </section>
-
-      {/* 5. INTERACTIVE VISUAL CYBERATTACK SHIELD TEST */}
-      <div className="pt-7">
-        <CyberAttackSimulator onNavigate={onNavigate} />
-      </div>
     </div>
   );
 }
+
+export default ConnectView;
