@@ -2,15 +2,13 @@ export type NavSection = 'overview' | 'connect' | 'control' | 'tools' | 'journal
 
 export type ToolTab =
   | 'passwords'
-  | 'twofactor'
   | 'vault'
   | 'phishing'
   | 'network'
   | 'files'
-  | 'privacy'
-  | 'audit';
+  | 'privacy';
 
-export type ThemeMode = 'dark';
+export type ThemeMode = 'light' | 'dark';
 
 export interface ExtensionRules {
   ads: boolean;

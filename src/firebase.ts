@@ -1,13 +1,15 @@
-import { initializeApp } from 'firebase/app';
+import { initializeApp, type FirebaseApp } from 'firebase/app';
 import {
   getAuth,
   GoogleAuthProvider,
   onAuthStateChanged,
   signInWithPopup,
+  type Auth,
   type User,
 } from 'firebase/auth';
-import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
-import firebaseConfig from '../firebase-applet-config.json';
+import { getFirestore, type Firestore } from 'firebase/firestore';
+import fallbackAppletConfig from '../firebase-applet-config.json';
+import { registerAuthTokenProvider } from './utils/safeApi';
 
 export const GOOGLE_WORKSPACE_SCOPES = [
   'https://www.googleapis.com/auth/gmail.readonly',
@@ -19,27 +21,146 @@ export const GOOGLE_WORKSPACE_SCOPES = [
   'https://www.googleapis.com/auth/tasks.readonly',
 ] as const;
 
-const app = initializeApp(firebaseConfig);
-const firestoreDatabaseId =
-  (firebaseConfig as typeof firebaseConfig & { firestoreDatabaseId?: string })
-    .firestoreDatabaseId || 'ai-studio-bf682c40-a9ab-4578-924b-08ffb4e6d25b';
-export const db = getFirestore(app, firestoreDatabaseId);
-export const auth = getAuth(app);
+interface ResolvedFirebaseConfig {
+  apiKey: string;
+  authDomain?: string;
+  projectId: string;
+  storageBucket?: string;
+  messagingSenderId?: string;
+  appId?: string;
+  firestoreDatabaseId?: string;
+}
 
-export const googleProvider = new GoogleAuthProvider();
+function isRealConfigValue(val: unknown): val is string {
+  if (typeof val !== 'string') return false;
+  const trimmed = val.trim();
+  if (!trimmed) return false;
+  const lower = trimmed.toLowerCase();
+  if (
+    lower.includes('placeholder') ||
+    lower.includes('changeme') ||
+    lower.includes('example') ||
+    lower.startsWith('your_') ||
+    lower.startsWith('your-') ||
+    lower === 'demo' ||
+    lower === 'none' ||
+    lower === 'null' ||
+    lower === 'undefined'
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function resolveFirebaseConfig(): ResolvedFirebaseConfig | null {
+  const env =
+    (typeof import.meta !== 'undefined' &&
+      (import.meta as { env?: Record<string, string | undefined> }).env) ||
+    {};
+
+  if (
+    isRealConfigValue(env.VITE_FIREBASE_API_KEY) &&
+    isRealConfigValue(env.VITE_FIREBASE_PROJECT_ID)
+  ) {
+    return {
+      apiKey: env.VITE_FIREBASE_API_KEY.trim(),
+      authDomain: isRealConfigValue(env.VITE_FIREBASE_AUTH_DOMAIN)
+        ? env.VITE_FIREBASE_AUTH_DOMAIN.trim()
+        : undefined,
+      projectId: env.VITE_FIREBASE_PROJECT_ID.trim(),
+      storageBucket: isRealConfigValue(env.VITE_FIREBASE_STORAGE_BUCKET)
+        ? env.VITE_FIREBASE_STORAGE_BUCKET.trim()
+        : undefined,
+      messagingSenderId: isRealConfigValue(env.VITE_FIREBASE_MESSAGING_SENDER_ID)
+        ? env.VITE_FIREBASE_MESSAGING_SENDER_ID.trim()
+        : undefined,
+      appId: isRealConfigValue(env.VITE_FIREBASE_APP_ID)
+        ? env.VITE_FIREBASE_APP_ID.trim()
+        : undefined,
+      firestoreDatabaseId: isRealConfigValue(env.VITE_FIREBASE_DATABASE_ID)
+        ? env.VITE_FIREBASE_DATABASE_ID.trim()
+        : undefined,
+    };
+  }
+
+  const fb = fallbackAppletConfig as Partial<ResolvedFirebaseConfig> | undefined;
+  if (fb && isRealConfigValue(fb.apiKey) && isRealConfigValue(fb.projectId)) {
+    return {
+      apiKey: fb.apiKey.trim(),
+      authDomain: isRealConfigValue(fb.authDomain) ? fb.authDomain.trim() : undefined,
+      projectId: fb.projectId.trim(),
+      storageBucket: isRealConfigValue(fb.storageBucket) ? fb.storageBucket.trim() : undefined,
+      messagingSenderId: isRealConfigValue(fb.messagingSenderId)
+        ? fb.messagingSenderId.trim()
+        : undefined,
+      appId: isRealConfigValue(fb.appId) ? fb.appId.trim() : undefined,
+      firestoreDatabaseId: isRealConfigValue(fb.firestoreDatabaseId)
+        ? fb.firestoreDatabaseId.trim()
+        : undefined,
+    };
+  }
+
+  return null;
+}
+
+const resolvedConfig = resolveFirebaseConfig();
+
+let firebaseApp: FirebaseApp | null = null;
+let firestoreDb: Firestore | null = null;
+let firebaseAuth: Auth | null = null;
+
+if (resolvedConfig) {
+  try {
+    const { firestoreDatabaseId, ...appOptions } = resolvedConfig;
+    firebaseApp = initializeApp(appOptions);
+    firestoreDb = firestoreDatabaseId
+      ? getFirestore(firebaseApp, firestoreDatabaseId)
+      : getFirestore(firebaseApp);
+    firebaseAuth = getAuth(firebaseApp);
+  } catch (err) {
+    console.warn('Firebase non initialisé (mode local actif) :', err);
+    firebaseApp = null;
+    firestoreDb = null;
+    firebaseAuth = null;
+  }
+}
+
+export const isFirebaseConfigured: boolean = Boolean(firebaseApp && firestoreDb && firebaseAuth);
+export const app: FirebaseApp | null = firebaseApp;
+export const db: Firestore | null = firestoreDb;
+export const auth: Auth | null = firebaseAuth;
+
+// Basic Google provider: strictly profile + email, zero Workspace scopes
+export const googleBasicProvider = new GoogleAuthProvider();
+
+// Incremental Google Workspace provider: opt-in only when user triggers Gmail/Drive features
+export const googleWorkspaceProvider = new GoogleAuthProvider();
 for (const scope of GOOGLE_WORKSPACE_SCOPES) {
-  googleProvider.addScope(scope);
+  googleWorkspaceProvider.addScope(scope);
 }
 
 // Strict in-memory cache for Google Workspace OAuth access token (never persisted to storage)
 let cachedGoogleAccessToken: string | null = null;
 let isSigningIn = false;
 
-onAuthStateChanged(auth, (user) => {
-  if (!user && !isSigningIn) {
-    cachedGoogleAccessToken = null;
+if (auth) {
+  onAuthStateChanged(auth, (user) => {
+    if (!user && !isSigningIn) {
+      cachedGoogleAccessToken = null;
+    }
+  });
+}
+
+export async function getFirebaseIdToken(): Promise<string | null> {
+  if (!auth?.currentUser) return null;
+  try {
+    return await auth.currentUser.getIdToken();
+  } catch {
+    return null;
   }
-});
+}
+
+registerAuthTokenProvider(getFirebaseIdToken);
 
 export function getGoogleAccessToken(): string | null {
   return cachedGoogleAccessToken;
@@ -75,13 +196,41 @@ export async function revokeGoogleAccessToken(): Promise<{
   }
 }
 
-export async function signInWithGoogleWorkspace(): Promise<{
+/**
+ * Default Google sign-in: basic identity (profile + email) with zero Workspace scopes.
+ */
+export async function signInWithGoogleBasic(): Promise<{ user: User }> {
+  if (!auth) {
+    throw new Error('Firebase Auth non configuré (mode local actif).');
+  }
+  isSigningIn = true;
+  try {
+    const result = await signInWithPopup(auth, googleBasicProvider);
+    return { user: result.user };
+  } finally {
+    isSigningIn = false;
+  }
+}
+
+/**
+ * Explicit incremental opt-in for Google Workspace scopes (Gmail / Drive / Calendar / Contacts / Tasks).
+ * Only called when the user explicitly clicks a Drive or Gmail feature.
+ */
+export async function requestGoogleWorkspaceAccess(): Promise<{
   user: User;
   accessToken: string | null;
 }> {
+  if (!auth) {
+    throw new Error('Firebase Auth non configuré (mode local actif).');
+  }
   isSigningIn = true;
   try {
-    const result = await signInWithPopup(auth, googleProvider);
+    if (auth.currentUser?.email) {
+      googleWorkspaceProvider.setCustomParameters({
+        login_hint: auth.currentUser.email,
+      });
+    }
+    const result = await signInWithPopup(auth, googleWorkspaceProvider);
     const credential = GoogleAuthProvider.credentialFromResult(result);
     cachedGoogleAccessToken = credential?.accessToken ?? null;
     return { user: result.user, accessToken: cachedGoogleAccessToken };
@@ -124,13 +273,13 @@ export function handleFirestoreError(
   const errInfo: FirestoreErrorInfo = {
     error: error instanceof Error ? error.message : String(error),
     authInfo: {
-      userId: auth.currentUser?.uid,
-      email: auth.currentUser?.email,
-      emailVerified: auth.currentUser?.emailVerified,
-      isAnonymous: auth.currentUser?.isAnonymous,
-      tenantId: auth.currentUser?.tenantId,
+      userId: auth?.currentUser?.uid,
+      email: auth?.currentUser?.email,
+      emailVerified: auth?.currentUser?.emailVerified,
+      isAnonymous: auth?.currentUser?.isAnonymous,
+      tenantId: auth?.currentUser?.tenantId,
       providerInfo:
-        auth.currentUser?.providerData?.map((provider) => ({
+        auth?.currentUser?.providerData?.map((provider) => ({
           providerId: provider.providerId,
           email: provider.email,
         })) || [],
@@ -141,15 +290,3 @@ export function handleFirestoreError(
   console.error('Firestore Error: ', JSON.stringify(errInfo));
   throw new Error(JSON.stringify(errInfo));
 }
-
-async function testConnection() {
-  try {
-    await getDocFromServer(doc(db, 'test', 'connection'));
-  } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
-    }
-  }
-}
-
-void testConnection();

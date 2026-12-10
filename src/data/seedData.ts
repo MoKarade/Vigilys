@@ -9,8 +9,10 @@ import type {
 export const LOCAL_OWNER_ID = 'local_device';
 export const DEMO_OWNER_ID = LOCAL_OWNER_ID;
 
-export const HUMAN_SHIELD_IMAGE = '/src/assets/images/human_shield_emblem_1796835567442.jpg';
-export const HUMAN_SANCTUARY_IMAGE = '/src/assets/images/human_sanctuary_light_1796835566721.jpg';
+export const HUMAN_SHIELD_IMAGE = new URL(
+  '../assets/images/human_shield_emblem_1796835567442.jpg',
+  import.meta.url
+).href;
 
 // Zero fake data: workspace starts completely clean until the user connects or shares real data.
 export const INITIAL_PROFILE: UserSecurityProfile = {
