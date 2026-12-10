@@ -1,0 +1,6 @@
+{
+  "name": "Vigilys — Sécurité & Vie Privée",
+  "description": "Tableau de bord personnel de cybersécurité : suppression des data brokers, vérification et génération de mots de passe, surveillance des fuites en temps réel, audit de confidentialité sociale, bloqueur de traqueurs, 2FA, coffre-fort cloud chiffré de bout en bout et rapport hebdomadaire.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

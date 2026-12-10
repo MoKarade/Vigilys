@@ -1,0 +1,29 @@
+# Dependencies & Build
+node_modules/
+build/
+dist/
+coverage/
+*.tsbuildinfo
+
+# Environment & Secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+serviceAccountKey*.json
+
+# Firebase & Tooling Caches
+.firebase/
+firebase-debug.log*
+firestore-debug.log*
+ui-debug.log*
+.playwright-cli/
+.aistudio/
+
+# OS & Editors
+.DS_Store
+Thumbs.db
+*.log
+.vscode/
+.idea/

@@ -1,0 +1,331 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-display: "Fraunces", ui-serif, Georgia, serif;
+  --font-sans: "Manrope", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    scroll-behavior: smooth;
+  }
+
+  h1, h2, h3 {
+    font-family: var(--font-display);
+    text-wrap: balance;
+  }
+
+  .dark body {
+    letter-spacing: 0.01em;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Smooth Cryptographic Data Flow & Integrity Animations (compositor-safe & reduced-motion compliant) */
+@keyframes vigilys-stream-flow {
+  from {
+    stroke-dashoffset: 36;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes vigilys-stream-fast {
+  from {
+    stroke-dashoffset: 24;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes vigilys-fade-slide-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes vigilys-radar-sweep {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes vigilys-telemetry-pulse {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.86);
+  }
+}
+
+@keyframes vigilys-view-glide {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes vigilys-underline-grow {
+  from {
+    opacity: 0.4;
+    transform: scaleX(0.35);
+  }
+  to {
+    opacity: 1;
+    transform: scaleX(1);
+  }
+}
+
+@keyframes vigilys-packet-travel-x {
+  0% {
+    opacity: 0;
+    transform: translateX(0px);
+  }
+  12% {
+    opacity: 1;
+  }
+  88% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(292px);
+  }
+}
+
+@keyframes vigilys-spine-pulse {
+  0% {
+    opacity: 0;
+    transform: translateY(-100%);
+  }
+  25% {
+    opacity: 0.9;
+  }
+  75% {
+    opacity: 0.9;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(220%);
+  }
+}
+
+@keyframes vigilys-halo-breathe {
+  0%, 100% {
+    opacity: 0.35;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.72;
+    transform: scale(1.06);
+  }
+}
+
+@keyframes vigilys-node-ripple {
+  0% {
+    opacity: 0.6;
+    transform: scale(0.92);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.48);
+  }
+}
+
+.vigilys-flow-dash {
+  stroke-dasharray: 5 7;
+  animation: vigilys-stream-flow 2.4s linear infinite;
+}
+
+.vigilys-flow-dash-active {
+  stroke-dasharray: 6 6;
+  animation: vigilys-stream-fast 0.85s linear infinite;
+}
+
+.vigilys-enter-smooth {
+  animation: vigilys-fade-slide-in 260ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.vigilys-view-glide {
+  animation: vigilys-view-glide 210ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.vigilys-underline-grow {
+  transform-origin: center;
+  animation: vigilys-underline-grow 190ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes vigilys-circuit-bead {
+  0% {
+    opacity: 0;
+    transform: translateX(0px);
+  }
+  15% {
+    opacity: 1;
+  }
+  85% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(184px);
+  }
+}
+
+@keyframes vigilys-orbit-along {
+  0% {
+    offset-distance: 0%;
+    opacity: 0;
+  }
+  12% {
+    opacity: 1;
+  }
+  84% {
+    opacity: 1;
+  }
+  100% {
+    offset-distance: 100%;
+    opacity: 0;
+  }
+}
+
+@keyframes vigilys-shield-wave {
+  0% {
+    opacity: 0.72;
+    transform: scale(0.86);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.72);
+  }
+}
+
+@keyframes vigilys-dash-silk {
+  from {
+    stroke-dashoffset: 48;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.vigilys-packet-x {
+  animation: vigilys-packet-travel-x 2.8s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.vigilys-packet-x-delay {
+  animation: vigilys-packet-travel-x 2.8s cubic-bezier(0.4, 0, 0.2, 1) 1.4s infinite;
+}
+
+.vigilys-circuit-bead {
+  animation: vigilys-circuit-bead 2.6s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.vigilys-circuit-bead-delay {
+  animation: vigilys-circuit-bead 2.6s cubic-bezier(0.4, 0, 0.2, 1) 1.3s infinite;
+}
+
+.vigilys-orbit-impulse {
+  offset-rotate: auto;
+  animation: vigilys-orbit-along 3.1s cubic-bezier(0.45, 0.05, 0.25, 1) infinite;
+}
+
+.vigilys-dash-silk {
+  stroke-dasharray: 4 8;
+  animation: vigilys-dash-silk 3.4s linear infinite;
+}
+
+.vigilys-dash-silk-fast {
+  stroke-dasharray: 5 7;
+  animation: vigilys-dash-silk 1.4s linear infinite;
+}
+
+.vigilys-shield-wave {
+  transform-origin: center;
+  animation: vigilys-shield-wave 1.1s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.vigilys-spine-impulse {
+  animation: vigilys-spine-pulse 3.6s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.vigilys-halo-breathe {
+  transform-origin: center;
+  animation: vigilys-halo-breathe 4.4s ease-in-out infinite;
+}
+
+.vigilys-node-ripple {
+  transform-origin: center;
+  animation: vigilys-node-ripple 2.4s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+
+.vigilys-radar-ring {
+  transform-origin: center;
+  animation: vigilys-radar-sweep 3.2s linear infinite;
+}
+
+.vigilys-live-beacon {
+  animation: vigilys-telemetry-pulse 2s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.vigilys-ease-out {
+  transition-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vigilys-flow-dash,
+  .vigilys-flow-dash-active,
+  .vigilys-dash-silk,
+  .vigilys-dash-silk-fast,
+  .vigilys-enter-smooth,
+  .vigilys-view-glide,
+  .vigilys-underline-grow,
+  .vigilys-packet-x,
+  .vigilys-packet-x-delay,
+  .vigilys-circuit-bead,
+  .vigilys-circuit-bead-delay,
+  .vigilys-orbit-impulse,
+  .vigilys-shield-wave,
+  .vigilys-spine-impulse,
+  .vigilys-halo-breathe,
+  .vigilys-node-ripple,
+  .vigilys-radar-ring,
+  .vigilys-live-beacon {
+    animation: none !important;
+  }
+}
+
+@media print {
+  header,
+  nav,
+  .no-print {
+    display: none !important;
+  }
+  main {
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+}

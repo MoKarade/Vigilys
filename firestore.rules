@@ -1,0 +1,358 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 0: Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Reusable hardened primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isVerifiedUser() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function hasWorkspace(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId)) &&
+        get(/databases/$(database)/documents/users/$(userId)).data.ownerId == userId;
+    }
+
+    function isStringListBounded(arr, maxLen) {
+      return arr is list && arr.size() <= maxLen && (arr.size() == 0 || (arr[0] is string && arr[0].size() <= 160));
+    }
+
+    // Validation Blueprints
+    function isValidWorkspace(data, userId) {
+      return data.keys().hasAll(['ownerId', 'createdAt']) &&
+        data.keys().hasOnly(['ownerId', 'createdAt']) &&
+        data.ownerId is string &&
+        isValidId(data.ownerId) &&
+        data.ownerId == userId &&
+        data.ownerId == request.auth.uid &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidExtensionRules(rules) {
+      return rules is map &&
+        rules.keys().hasAll(['ads', 'fingerprinting', 'analytics', 'cookies', 'cryptominers', 'social']) &&
+        rules.keys().hasOnly(['ads', 'fingerprinting', 'analytics', 'cookies', 'cryptominers', 'social']) &&
+        rules.ads is bool &&
+        rules.fingerprinting is bool &&
+        rules.analytics is bool &&
+        rules.cookies is bool &&
+        rules.cryptominers is bool &&
+        rules.social is bool;
+    }
+
+    function isValidProfile(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'displayName', 'email', 'theme', 'twoFactorEnabled',
+          'twoFactorSecret', 'recoveryCodesCount', 'weeklyDigestEnabled',
+          'realtimeAlertsEnabled', 'vaultVerifier', 'extensionEnabled',
+          'extensionRules', 'extensionAllowlist', 'extensionBlocklist',
+          'monitoredIdentifiers', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId', 'displayName', 'email', 'theme', 'twoFactorEnabled',
+          'twoFactorSecret', 'recoveryCodesCount', 'weeklyDigestEnabled',
+          'realtimeAlertsEnabled', 'vaultVerifier', 'extensionEnabled',
+          'extensionRules', 'extensionAllowlist', 'extensionBlocklist',
+          'monitoredIdentifiers', 'createdAt', 'updatedAt'
+        ]) &&
+        data.ownerId is string && isValidId(data.ownerId) && data.ownerId == userId && data.ownerId == request.auth.uid &&
+        data.displayName is string && data.displayName.size() <= 100 &&
+        data.email is string && data.email.size() <= 160 &&
+        (data.theme == 'light' || data.theme == 'dark') &&
+        data.twoFactorEnabled is bool &&
+        data.twoFactorSecret is string && data.twoFactorSecret.size() <= 128 &&
+        data.recoveryCodesCount is number && data.recoveryCodesCount >= 0 && data.recoveryCodesCount <= 10 &&
+        data.weeklyDigestEnabled is bool &&
+        data.realtimeAlertsEnabled is bool &&
+        data.vaultVerifier is string && data.vaultVerifier.size() <= 256 &&
+        data.extensionEnabled is bool &&
+        isValidExtensionRules(data.extensionRules) &&
+        isStringListBounded(data.extensionAllowlist, 50) &&
+        isStringListBounded(data.extensionBlocklist, 50) &&
+        isStringListBounded(data.monitoredIdentifiers, 20) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidBroker(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'name', 'category', 'region', 'status',
+          'exposedFields', 'legalBasis', 'lastChecked', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId', 'name', 'category', 'region', 'status',
+          'exposedFields', 'legalBasis', 'lastChecked', 'createdAt', 'updatedAt'
+        ]) &&
+        data.ownerId is string && isValidId(data.ownerId) && data.ownerId == userId && data.ownerId == request.auth.uid &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+        data.category is string && data.category.size() >= 1 && data.category.size() <= 50 &&
+        data.region is string && data.region.size() >= 1 && data.region.size() <= 30 &&
+        (data.status == 'exposed' || data.status == 'requested' || data.status == 'verifying' || data.status == 'removed') &&
+        isStringListBounded(data.exposedFields, 10) &&
+        data.legalBasis is string && data.legalBasis.size() >= 1 && data.legalBasis.size() <= 40 &&
+        data.lastChecked is string && data.lastChecked.size() <= 40 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidService(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'name', 'category', 'accountEmail', 'passwordStrength',
+          'passwordReused', 'twoFactorEnabled', 'privacyScore', 'breachCount',
+          'trackersBlocked', 'lastAudited', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId', 'name', 'category', 'accountEmail', 'passwordStrength',
+          'passwordReused', 'twoFactorEnabled', 'privacyScore', 'breachCount',
+          'trackersBlocked', 'lastAudited', 'createdAt', 'updatedAt'
+        ]) &&
+        data.ownerId is string && isValidId(data.ownerId) && data.ownerId == userId && data.ownerId == request.auth.uid &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+        data.category is string && data.category.size() >= 1 && data.category.size() <= 50 &&
+        data.accountEmail is string && data.accountEmail.size() >= 1 && data.accountEmail.size() <= 160 &&
+        (data.passwordStrength == 'weak' || data.passwordStrength == 'fair' || data.passwordStrength == 'strong') &&
+        data.passwordReused is bool &&
+        data.twoFactorEnabled is bool &&
+        data.privacyScore is number && data.privacyScore >= 0 && data.privacyScore <= 100 &&
+        data.breachCount is number && data.breachCount >= 0 && data.breachCount <= 50 &&
+        data.trackersBlocked is number && data.trackersBlocked >= 0 && data.trackersBlocked <= 1000000 &&
+        data.lastAudited is string && data.lastAudited.size() <= 40 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAlert(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'title', 'source', 'identifier', 'severity', 'category',
+          'exposedData', 'status', 'detectedAt', 'remediation', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId', 'title', 'source', 'identifier', 'severity', 'category',
+          'exposedData', 'status', 'detectedAt', 'remediation', 'createdAt', 'updatedAt'
+        ]) &&
+        data.ownerId is string && isValidId(data.ownerId) && data.ownerId == userId && data.ownerId == request.auth.uid &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 140 &&
+        data.source is string && data.source.size() >= 1 && data.source.size() <= 80 &&
+        data.identifier is string && data.identifier.size() >= 1 && data.identifier.size() <= 160 &&
+        (data.severity == 'critical' || data.severity == 'high' || data.severity == 'medium' || data.severity == 'low') &&
+        (data.category == 'breach' || data.category == 'broker' || data.category == 'password' || data.category == 'social' || data.category == 'tracker') &&
+        isStringListBounded(data.exposedData, 10) &&
+        (data.status == 'active' || data.status == 'acknowledged' || data.status == 'resolved') &&
+        data.detectedAt is string && data.detectedAt.size() <= 40 &&
+        data.remediation is string && data.remediation.size() <= 300 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSocialAudit(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'platform', 'settingName', 'riskLevel', 'currentState',
+          'recommendedState', 'hardened', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId', 'platform', 'settingName', 'riskLevel', 'currentState',
+          'recommendedState', 'hardened', 'createdAt', 'updatedAt'
+        ]) &&
+        data.ownerId is string && isValidId(data.ownerId) && data.ownerId == userId && data.ownerId == request.auth.uid &&
+        data.platform is string && data.platform.size() >= 1 && data.platform.size() <= 50 &&
+        data.settingName is string && data.settingName.size() >= 1 && data.settingName.size() <= 120 &&
+        (data.riskLevel == 'high' || data.riskLevel == 'medium' || data.riskLevel == 'low') &&
+        data.currentState is string && data.currentState.size() >= 1 && data.currentState.size() <= 100 &&
+        data.recommendedState is string && data.recommendedState.size() >= 1 && data.recommendedState.size() <= 100 &&
+        data.hardened is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidVaultItem(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'title', 'category', 'fileName', 'mimeType',
+          'sizeBytes', 'cipher', 'iv', 'salt', 'ciphertext', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId', 'title', 'category', 'fileName', 'mimeType',
+          'sizeBytes', 'cipher', 'iv', 'salt', 'ciphertext', 'createdAt', 'updatedAt'
+        ]) &&
+        data.ownerId is string && isValidId(data.ownerId) && data.ownerId == userId && data.ownerId == request.auth.uid &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+        (data.category == 'note' || data.category == 'identity' || data.category == 'recovery' || data.category == 'document') &&
+        data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 140 &&
+        data.mimeType is string && data.mimeType.size() >= 1 && data.mimeType.size() <= 80 &&
+        data.sizeBytes is number && data.sizeBytes >= 0 && data.sizeBytes <= 600000 &&
+        data.cipher == 'AES-256-GCM' &&
+        data.iv is string && data.iv.size() >= 12 && data.iv.size() <= 64 &&
+        data.salt is string && data.salt.size() >= 12 && data.salt.size() <= 64 &&
+        data.ciphertext is string && data.ciphertext.size() >= 1 && data.ciphertext.size() <= 700000 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // Root user workspace anchor
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow create: if isOwner(userId) && isValidId(userId) &&
+        isValidWorkspace(incoming(), userId) &&
+        incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if false;
+
+      // Private security profile (PII isolated)
+      match /private/{docId} {
+        allow get: if isOwner(userId) && isValidId(userId) && docId == 'profile';
+        allow create: if isOwner(userId) && isValidId(userId) && docId == 'profile' &&
+          isValidProfile(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          hasWorkspace(userId);
+        allow update: if isOwner(userId) && isValidId(userId) && docId == 'profile' &&
+          isValidProfile(incoming(), userId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          hasWorkspace(userId) && (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'theme', 'weeklyDigestEnabled', 'realtimeAlertsEnabled',
+              'extensionEnabled', 'extensionRules', 'extensionAllowlist',
+              'extensionBlocklist', 'monitoredIdentifiers', 'updatedAt'
+            ]) ||
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'twoFactorEnabled', 'twoFactorSecret', 'recoveryCodesCount', 'updatedAt'
+            ]) ||
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'vaultVerifier', 'updatedAt'
+            ]) ||
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'updatedAt'
+            ])
+          );
+        allow delete: if false;
+      }
+
+      // Data brokers tracking subcollection
+      match /brokers/{brokerId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(brokerId) && existing().ownerId == request.auth.uid;
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isOwner(userId) && isValidId(userId) && isValidId(brokerId) &&
+          isValidBroker(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          hasWorkspace(userId);
+        allow update: if isOwner(userId) && isValidId(userId) && isValidId(brokerId) &&
+          isValidBroker(incoming(), userId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          existing().status != 'removed' &&
+          hasWorkspace(userId) && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'lastChecked', 'updatedAt'])
+          );
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(brokerId) && existing().ownerId == request.auth.uid;
+      }
+
+      // Connected services security hub
+      match /services/{serviceId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(serviceId) && existing().ownerId == request.auth.uid;
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isOwner(userId) && isValidId(userId) && isValidId(serviceId) &&
+          isValidService(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          hasWorkspace(userId);
+        allow update: if isOwner(userId) && isValidId(userId) && isValidId(serviceId) &&
+          isValidService(incoming(), userId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          hasWorkspace(userId) && (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'passwordStrength', 'passwordReused', 'twoFactorEnabled', 'privacyScore', 'breachCount', 'lastAudited', 'updatedAt'
+            ]) ||
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'trackersBlocked', 'lastAudited', 'updatedAt'
+            ])
+          );
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(serviceId) && existing().ownerId == request.auth.uid;
+      }
+
+      // Real-time data breach & security alerts
+      match /alerts/{alertId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(alertId) && existing().ownerId == request.auth.uid;
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isOwner(userId) && isValidId(userId) && isValidId(alertId) &&
+          isValidAlert(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          hasWorkspace(userId);
+        allow update: if isOwner(userId) && isValidId(userId) && isValidId(alertId) &&
+          isValidAlert(incoming(), userId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          existing().status != 'resolved' &&
+          hasWorkspace(userId) && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          );
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(alertId) && existing().ownerId == request.auth.uid;
+      }
+
+      // Social privacy audit checks
+      match /socialAudits/{auditId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(auditId) && existing().ownerId == request.auth.uid;
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isOwner(userId) && isValidId(userId) && isValidId(auditId) &&
+          isValidSocialAudit(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          hasWorkspace(userId);
+        allow update: if isOwner(userId) && isValidId(userId) && isValidId(auditId) &&
+          isValidSocialAudit(incoming(), userId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          hasWorkspace(userId) && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['hardened', 'currentState', 'updatedAt'])
+          );
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(auditId) && existing().ownerId == request.auth.uid;
+      }
+
+      // End-to-end encrypted cloud vault
+      match /vault/{itemId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(itemId) && existing().ownerId == request.auth.uid;
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isOwner(userId) && isValidId(userId) && isValidId(itemId) &&
+          isValidVaultItem(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          hasWorkspace(userId);
+        allow update: if isOwner(userId) && isValidId(userId) && isValidId(itemId) &&
+          isValidVaultItem(incoming(), userId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          hasWorkspace(userId) && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'category', 'iv', 'salt', 'ciphertext', 'sizeBytes', 'updatedAt'])
+          );
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(itemId) && existing().ownerId == request.auth.uid;
+      }
+    }
+  }
+}

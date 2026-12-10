@@ -1,0 +1,183 @@
+{
+  "entities": {
+    "UserWorkspace": {
+      "title": "UserWorkspace",
+      "description": "Root workspace anchor document proving user registration for subcollection ownership.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "createdAt"]
+    },
+    "UserSecurityProfile": {
+      "title": "UserSecurityProfile",
+      "description": "Private user security preferences, 2FA config, tracker blocker settings, and monitored identifiers.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "maxLength": 100 },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "theme": { "type": "string", "enum": ["light", "dark"] },
+        "twoFactorEnabled": { "type": "boolean" },
+        "twoFactorSecret": { "type": "string", "maxLength": 128 },
+        "recoveryCodesCount": { "type": "number" },
+        "weeklyDigestEnabled": { "type": "boolean" },
+        "realtimeAlertsEnabled": { "type": "boolean" },
+        "vaultVerifier": { "type": "string", "maxLength": 256 },
+        "extensionEnabled": { "type": "boolean" },
+        "extensionRules": { "type": "object" },
+        "extensionAllowlist": { "type": "array" },
+        "extensionBlocklist": { "type": "array" },
+        "monitoredIdentifiers": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "displayName",
+        "email",
+        "theme",
+        "twoFactorEnabled",
+        "twoFactorSecret",
+        "recoveryCodesCount",
+        "weeklyDigestEnabled",
+        "realtimeAlertsEnabled",
+        "vaultVerifier",
+        "extensionEnabled",
+        "extensionRules",
+        "extensionAllowlist",
+        "extensionBlocklist",
+        "monitoredIdentifiers",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "BrokerRequest": {
+      "title": "BrokerRequest",
+      "description": "Data broker exposure record and GDPR/CCPA opt-out removal tracking.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "maxLength": 80 },
+        "category": { "type": "string", "maxLength": 50 },
+        "region": { "type": "string", "maxLength": 30 },
+        "status": { "type": "string", "enum": ["exposed", "requested", "verifying", "removed"] },
+        "exposedFields": { "type": "array" },
+        "legalBasis": { "type": "string", "maxLength": 40 },
+        "lastChecked": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "name", "category", "region", "status", "exposedFields", "legalBasis", "lastChecked", "createdAt", "updatedAt"]
+    },
+    "ConnectedService": {
+      "title": "ConnectedService",
+      "description": "Connected online service with centralized password, 2FA, breach, privacy, and tracker indicators.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "maxLength": 80 },
+        "category": { "type": "string", "maxLength": 50 },
+        "accountEmail": { "type": "string", "maxLength": 160 },
+        "passwordStrength": { "type": "string", "enum": ["weak", "fair", "strong"] },
+        "passwordReused": { "type": "boolean" },
+        "twoFactorEnabled": { "type": "boolean" },
+        "privacyScore": { "type": "number" },
+        "breachCount": { "type": "number" },
+        "trackersBlocked": { "type": "number" },
+        "lastAudited": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "name", "category", "accountEmail", "passwordStrength", "passwordReused", "twoFactorEnabled", "privacyScore", "breachCount", "trackersBlocked", "lastAudited", "createdAt", "updatedAt"]
+    },
+    "SecurityAlert": {
+      "title": "SecurityAlert",
+      "description": "Real-time security or personal data breach alert with remediation tracking.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "maxLength": 140 },
+        "source": { "type": "string", "maxLength": 80 },
+        "identifier": { "type": "string", "maxLength": 160 },
+        "severity": { "type": "string", "enum": ["critical", "high", "medium", "low"] },
+        "category": { "type": "string", "enum": ["breach", "broker", "password", "social", "tracker"] },
+        "exposedData": { "type": "array" },
+        "status": { "type": "string", "enum": ["active", "acknowledged", "resolved"] },
+        "detectedAt": { "type": "string", "maxLength": 40 },
+        "remediation": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "title", "source", "identifier", "severity", "category", "exposedData", "status", "detectedAt", "remediation", "createdAt", "updatedAt"]
+    },
+    "SocialPrivacyCheck": {
+      "title": "SocialPrivacyCheck",
+      "description": "Automated privacy audit item for a social media platform setting.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "platform": { "type": "string", "maxLength": 50 },
+        "settingName": { "type": "string", "maxLength": 120 },
+        "riskLevel": { "type": "string", "enum": ["high", "medium", "low"] },
+        "currentState": { "type": "string", "maxLength": 100 },
+        "recommendedState": { "type": "string", "maxLength": 100 },
+        "hardened": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "platform", "settingName", "riskLevel", "currentState", "recommendedState", "hardened", "createdAt", "updatedAt"]
+    },
+    "EncryptedVaultItem": {
+      "title": "EncryptedVaultItem",
+      "description": "Client-side AES-256-GCM end-to-end encrypted file or secure note stored in cloud vault.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "maxLength": 120 },
+        "category": { "type": "string", "enum": ["note", "identity", "recovery", "document"] },
+        "fileName": { "type": "string", "maxLength": 140 },
+        "mimeType": { "type": "string", "maxLength": 80 },
+        "sizeBytes": { "type": "number" },
+        "cipher": { "type": "string", "enum": ["AES-256-GCM"] },
+        "iv": { "type": "string", "maxLength": 64 },
+        "salt": { "type": "string", "maxLength": 64 },
+        "ciphertext": { "type": "string", "maxLength": 700000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "title", "category", "fileName", "mimeType", "sizeBytes", "cipher", "iv", "salt", "ciphertext", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserWorkspace" },
+      "description": "User workspace anchor document."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserSecurityProfile" },
+      "description": "Private user profile and security settings document (docId = profile)."
+    },
+    "/users/{userId}/brokers/{brokerId}": {
+      "schema": { "$ref": "#/entities/BrokerRequest" },
+      "description": "Data broker exposure and removal tracking records owned by the user."
+    },
+    "/users/{userId}/services/{serviceId}": {
+      "schema": { "$ref": "#/entities/ConnectedService" },
+      "description": "Connected services centralized security telemetry owned by the user."
+    },
+    "/users/{userId}/alerts/{alertId}": {
+      "schema": { "$ref": "#/entities/SecurityAlert" },
+      "description": "Real-time data breach and exposure alerts owned by the user."
+    },
+    "/users/{userId}/socialAudits/{auditId}": {
+      "schema": { "$ref": "#/entities/SocialPrivacyCheck" },
+      "description": "Automated social media privacy audit checks owned by the user."
+    },
+    "/users/{userId}/vault/{itemId}": {
+      "schema": { "$ref": "#/entities/EncryptedVaultItem" },
+      "description": "End-to-end encrypted AES-256-GCM cloud vault items owned by the user."
+    }
+  }
+}
