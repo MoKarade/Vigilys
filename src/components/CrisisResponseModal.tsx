@@ -23,6 +23,7 @@ import {
   type CrisisScenarioId,
   type IncidentLogEntry,
 } from '../utils/crisisPlaybooks';
+import { ModalDialog } from './ModalDialog';
 
 interface CrisisResponseModalProps {
   open: boolean;
@@ -39,7 +40,14 @@ const SCENARIO_ICON: Record<CrisisScenarioId, React.ComponentType<{ className?: 
 };
 
 export function CrisisResponseModal({ open, onClose, onNavigate }: CrisisResponseModalProps) {
-  const { profile, radioSilence, activateRadioSilence, pushToast } = useSecurity();
+  const {
+    profile,
+    radioSilence,
+    activateRadioSilence,
+    travelModeEnabled,
+    toggleTravelMode,
+    pushToast,
+  } = useSecurity();
 
   const [scenarioId, setScenarioId] = useState<CrisisScenarioId>('stolen_device');
   const [completedIds, setCompletedIds] = useState<string[]>([]);
@@ -63,8 +71,6 @@ export function CrisisResponseModal({ open, onClose, onNavigate }: CrisisRespons
     return () => window.clearInterval(timer);
   }, [open, scenarioId]);
 
-  if (!open) return null;
-
   const formattedTimer = `${String(Math.floor(elapsedSec / 60)).padStart(2, '0')}:${String(
     elapsedSec % 60
   ).padStart(2, '0')}`;
@@ -74,12 +80,13 @@ export function CrisisResponseModal({ open, onClose, onNavigate }: CrisisRespons
   };
 
   const toggleStepDone = (step: CrisisPlaybookStep) => {
-    setCompletedIds((prev) => {
-      const exists = prev.includes(step.id);
-      if (exists) return prev.filter((id) => id !== step.id);
+    const exists = completedIds.includes(step.id);
+    setCompletedIds((prev) =>
+      exists ? prev.filter((id) => id !== step.id) : [...prev, step.id]
+    );
+    if (!exists) {
       logAction(`Étape validée : ${step.title}`);
-      return [...prev, step.id];
-    });
+    }
   };
 
   const runStepAction = async (step: CrisisPlaybookStep) => {
@@ -121,6 +128,9 @@ export function CrisisResponseModal({ open, onClose, onNavigate }: CrisisRespons
         onNavigate('journal');
         return;
       case 'enable_travel_mode':
+        if (!travelModeEnabled) {
+          toggleTravelMode();
+        }
         onClose();
         onNavigate('tools', 'vault');
         return;
@@ -143,13 +153,16 @@ export function CrisisResponseModal({ open, onClose, onNavigate }: CrisisRespons
       setLastSealHex(sha256Hex);
       const blob = new Blob([reportText], { type: 'text/plain;charset=utf-8' });
       const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `vigilys-rapport-incident-${playbook.id}-${new Date().toISOString().slice(0, 10)}.txt`;
-      a.click();
-      URL.revokeObjectURL(url);
+      try {
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `vigilys-rapport-incident-${playbook.id}-${new Date().toISOString().slice(0, 10)}.txt`;
+        a.click();
+      } finally {
+        URL.revokeObjectURL(url);
+      }
       pushToast({
-        title: 'Rapport d’incident horodaté et scellé SHA-256 téléchargé',
+        title: 'Rapport d’incident horodaté avec empreinte SHA-256 téléchargé',
         severity: 'success',
       });
     } finally {
@@ -160,30 +173,33 @@ export function CrisisResponseModal({ open, onClose, onNavigate }: CrisisRespons
   const doneCount = playbook.steps.filter((s) => completedIds.includes(s.id)).length;
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label="Plan d'urgence et réponse incident en direct"
-      data-testid="crisis-response-modal"
-      className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto"
+    <ModalDialog
+      open={open}
+      onClose={onClose}
+      labelledBy="crisis-modal-title"
+      maxWidthClass="max-w-3xl"
+      panelClassName="p-6 sm:p-7 space-y-5 my-auto max-h-[92vh] overflow-y-auto"
     >
-      <div className="w-full max-w-3xl bg-[#161513] border border-[#2E2A25] rounded-3xl p-6 sm:p-7 space-y-5 shadow-2xl my-auto max-h-[92vh] overflow-y-auto">
+      <div data-testid="crisis-response-modal" className="space-y-5">
         {/* Header */}
         <div className="flex items-start justify-between gap-4">
           <div className="flex items-start gap-3.5 min-w-0">
-            <span className="w-11 h-11 rounded-2xl bg-[#E05A47]/15 text-[#E05A47] flex items-center justify-center shrink-0">
+            <span className="w-11 h-11 rounded-2xl bg-[#B83824]/15 dark:bg-[#E05A47]/15 text-[#B83824] dark:text-[#E57A61] flex items-center justify-center shrink-0">
               <LifeBuoy className="w-5 h-5" aria-hidden="true" />
             </span>
             <div className="space-y-1 min-w-0">
               <div className="flex flex-wrap items-center gap-2 text-[10px] font-mono uppercase">
-                <span className="text-[#E05A47]">Copilote d’urgence réelle</span>
-                <span className="text-[#8E877C]">·</span>
-                <span className="inline-flex items-center gap-1 text-[#CFC8BC]">
-                  <Clock className="w-3 h-3 text-[#38C693]" aria-hidden="true" />
+                <span className="text-[#B83824] dark:text-[#E57A61]">Plan d’urgence guidé</span>
+                <span className="text-[#5C554D] dark:text-[#A39B8F]">·</span>
+                <span className="inline-flex items-center gap-1 text-[#1F1D1A] dark:text-[#CFC8BC]">
+                  <Clock className="w-3 h-3 text-[#1F5E43] dark:text-[#38C693]" aria-hidden="true" />
                   <span>{formattedTimer}</span>
                 </span>
               </div>
-              <h2 className="font-display text-xl sm:text-2xl font-medium text-[#F2EFE9]">
+              <h2
+                id="crisis-modal-title"
+                className="font-display text-xl sm:text-2xl font-medium text-[#1F1D1A] dark:text-[#F2EFE9]"
+              >
                 Que se passe-t-il en ce moment ?
               </h2>
             </div>
@@ -193,7 +209,7 @@ export function CrisisResponseModal({ open, onClose, onNavigate }: CrisisRespons
             type="button"
             onClick={onClose}
             aria-label="Fermer le plan d'urgence"
-            className="w-9 h-9 rounded-full inline-flex items-center justify-center border border-[#2E2A25] text-[#9B9488] hover:text-[#F2EFE9] cursor-pointer shrink-0"
+            className="w-9 h-9 rounded-full inline-flex items-center justify-center border border-[#DDD6C9] dark:border-[#2E2A25] text-[#5C554D] dark:text-[#A39B8F] hover:text-[#1F1D1A] dark:hover:text-[#F2EFE9] cursor-pointer shrink-0"
           >
             <X className="w-4 h-4" aria-hidden="true" />
           </button>
@@ -212,8 +228,8 @@ export function CrisisResponseModal({ open, onClose, onNavigate }: CrisisRespons
                 aria-pressed={active}
                 className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium cursor-pointer transition-colors ${
                   active
-                    ? 'bg-[#F2EFE9] text-[#0E0D0C]'
-                    : 'bg-[#12110F] border border-[#26231F] text-[#9B9488] hover:text-[#F2EFE9]'
+                    ? 'bg-[#1F1D1A] text-white dark:bg-[#F2EFE9] dark:text-[#0E0D0C]'
+                    : 'bg-[#FAF8F4] dark:bg-[#12110F] border border-[#E7E1D6] dark:border-[#26231F] text-[#5C554D] dark:text-[#A39B8F] hover:text-[#1F1D1A] dark:hover:text-[#F2EFE9]'
                 }`}
               >
                 <Icon className="w-3.5 h-3.5" aria-hidden="true" />
@@ -224,18 +240,22 @@ export function CrisisResponseModal({ open, onClose, onNavigate }: CrisisRespons
         </div>
 
         {/* Calm Reassurance Brief */}
-        <div className="p-4 rounded-2xl bg-[#12110F] border border-[#26231F] space-y-1">
+        <div className="p-4 rounded-2xl bg-[#FAF8F4] dark:bg-[#12110F] border border-[#E7E1D6] dark:border-[#26231F] space-y-1">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="text-xs font-mono text-[#E8A849]">{playbook.urgencyLabel}</p>
-            <span className="text-xs font-mono text-[#38C693]">
+            <p className="text-xs font-mono text-[#8F5A0C] dark:text-[#E8A849]">
+              {playbook.urgencyLabel}
+            </p>
+            <span className="text-xs font-mono text-[#1F5E43] dark:text-[#38C693]">
               {doneCount}/{playbook.steps.length} étapes effectuées
             </span>
           </div>
-          <p className="text-sm font-medium text-[#F2EFE9]">{playbook.title}</p>
-          <p className="text-xs text-[#9B9488] leading-relaxed">{playbook.reassurance}</p>
+          <p className="text-sm font-medium text-[#1F1D1A] dark:text-[#F2EFE9]">{playbook.title}</p>
+          <p className="text-xs text-[#5C554D] dark:text-[#A39B8F] leading-relaxed">
+            {playbook.reassurance}
+          </p>
         </div>
 
-        {/* Ordered Timed Steps with 1-Click Direct Execution */}
+        {/* Ordered Timed Steps */}
         <div className="space-y-2.5">
           {playbook.steps.map((step, idx) => {
             const done = completedIds.includes(step.id);
@@ -244,8 +264,8 @@ export function CrisisResponseModal({ open, onClose, onNavigate }: CrisisRespons
                 key={step.id}
                 className={`p-4 rounded-2xl border transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
                   done
-                    ? 'bg-[#121D18] border-[#38C693]/35'
-                    : 'bg-[#12110F] border-[#26231F]'
+                    ? 'bg-[#EFF9F4] dark:bg-[#121D18] border-[#1F5E43]/35 dark:border-[#38C693]/35'
+                    : 'bg-[#FAF8F4] dark:bg-[#12110F] border-[#E7E1D6] dark:border-[#26231F]'
                 }`}
               >
                 <div className="flex items-start gap-3 min-w-0">
@@ -256,8 +276,8 @@ export function CrisisResponseModal({ open, onClose, onNavigate }: CrisisRespons
                     aria-pressed={done}
                     className={`w-6 h-6 rounded-full inline-flex items-center justify-center shrink-0 mt-0.5 cursor-pointer transition-colors ${
                       done
-                        ? 'bg-[#38C693] text-[#0E0D0C]'
-                        : 'border border-[#3A352E] text-[#8E877C] hover:border-[#38C693]'
+                        ? 'bg-[#1F5E43] text-white dark:bg-[#38C693] dark:text-[#0E0D0C]'
+                        : 'border border-[#C5BDB0] dark:border-[#3A352E] text-[#5C554D] dark:text-[#A39B8F] hover:border-[#1F5E43] dark:hover:border-[#38C693]'
                     }`}
                   >
                     {done ? (
@@ -268,12 +288,14 @@ export function CrisisResponseModal({ open, onClose, onNavigate }: CrisisRespons
                   </button>
                   <div className="space-y-0.5 min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-[10px] font-mono uppercase text-[#38C693]">
+                      <span className="text-[10px] font-mono uppercase text-[#1F5E43] dark:text-[#38C693]">
                         {step.windowLabel}
                       </span>
-                      <p className="text-sm font-medium text-[#F2EFE9]">{step.title}</p>
+                      <p className="text-sm font-medium text-[#1F1D1A] dark:text-[#F2EFE9]">
+                        {step.title}
+                      </p>
                     </div>
-                    <p className="text-xs text-[#9B9488]">{step.guidance}</p>
+                    <p className="text-xs text-[#5C554D] dark:text-[#A39B8F]">{step.guidance}</p>
                   </div>
                 </div>
 
@@ -288,7 +310,7 @@ export function CrisisResponseModal({ open, onClose, onNavigate }: CrisisRespons
                       }
                       logAction(`Portail officiel ouvert : ${step.actionLabel}`);
                     }}
-                    className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold bg-[#F2EFE9] text-[#0E0D0C] hover:bg-white whitespace-nowrap shrink-0"
+                    className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold bg-[#1F1D1A] text-white dark:bg-[#F2EFE9] dark:text-[#0E0D0C] whitespace-nowrap shrink-0"
                   >
                     <span>{step.actionLabel}</span>
                     <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
@@ -299,8 +321,8 @@ export function CrisisResponseModal({ open, onClose, onNavigate }: CrisisRespons
                     onClick={() => void runStepAction(step)}
                     className={`inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
                       step.actionKind === 'radio_silence'
-                        ? 'bg-[#E05A47] hover:bg-[#EA6B59] text-white'
-                        : 'bg-[#38C693] hover:bg-[#49D3A2] text-[#0E0D0C]'
+                        ? 'bg-[#B83824] hover:bg-[#9E2E1C] dark:bg-[#E05A47] dark:hover:bg-[#EA6B59] text-white'
+                        : 'bg-[#1F5E43] hover:bg-[#174A34] text-white dark:bg-[#38C693] dark:hover:bg-[#49D3A2] dark:text-[#0E0D0C]'
                     }`}
                   >
                     {step.actionKind === 'radio_silence' && (
@@ -314,23 +336,26 @@ export function CrisisResponseModal({ open, onClose, onNavigate }: CrisisRespons
           })}
         </div>
 
-        {/* Notes + Legal / Banking SHA-256 Sealed Incident Report */}
-        <div className="p-4 rounded-2xl bg-[#12110F] border border-[#26231F] space-y-3">
+        {/* Notes + SHA-256 Digest Incident Report */}
+        <div className="p-4 rounded-2xl bg-[#FAF8F4] dark:bg-[#12110F] border border-[#E7E1D6] dark:border-[#26231F] space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <FileCheck2 className="w-4 h-4 text-[#38C693]" aria-hidden="true" />
-              <p className="text-xs font-semibold text-[#F2EFE9]">
-                Dossier horodaté &amp; scellé SHA-256 (Banque / Assurance / Plainte)
+              <FileCheck2
+                className="w-4 h-4 text-[#1F5E43] dark:text-[#38C693]"
+                aria-hidden="true"
+              />
+              <p className="text-xs font-semibold text-[#1F1D1A] dark:text-[#F2EFE9]">
+                Journal d’incident horodaté &amp; empreinte SHA-256 (Banque / Assurance / Plainte)
               </p>
             </div>
             <button
               type="button"
               disabled={exporting}
               onClick={() => void handleExportSignedReport()}
-              className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full text-xs font-semibold bg-[#F2EFE9] text-[#0E0D0C] hover:bg-white cursor-pointer disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full text-xs font-semibold bg-[#1F1D1A] text-white dark:bg-[#F2EFE9] dark:text-[#0E0D0C] cursor-pointer disabled:opacity-50"
             >
               <Download className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Exporter la preuve (.txt)</span>
+              <span>Exporter le journal (.txt)</span>
             </button>
           </div>
 
@@ -340,16 +365,16 @@ export function CrisisResponseModal({ open, onClose, onNavigate }: CrisisRespons
             onChange={(e) => setUserNotes(e.target.value)}
             placeholder="Notez les faits à chaud (heure, lieu, numéro de série / IMEI, compte visé, montant suspect)..."
             aria-label="Notes d'incident horodatées"
-            className="w-full px-3.5 py-2.5 text-xs rounded-2xl bg-[#0E0D0C] border border-[#2E2A25] text-[#F2EFE9] resize-none"
+            className="w-full px-3.5 py-2.5 text-xs rounded-2xl bg-white dark:bg-[#0E0D0C] border border-[#DDD6C9] dark:border-[#2E2A25] text-[#1F1D1A] dark:text-[#F2EFE9] resize-none"
           />
 
           {lastSealHex && (
-            <p className="text-[10px] font-mono text-[#38C693] break-all">
-              Empreinte d’intégrité SHA-256 : {lastSealHex}
+            <p className="text-[10px] font-mono text-[#1F5E43] dark:text-[#38C693] break-all">
+              Empreinte SHA-256 du fichier exporté (vérification d’intégrité locale) : {lastSealHex}
             </p>
           )}
         </div>
       </div>
-    </div>
+    </ModalDialog>
   );
 }

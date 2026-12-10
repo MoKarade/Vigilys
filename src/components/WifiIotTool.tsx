@@ -2,11 +2,13 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   Camera,
   Check,
+  CheckCheck,
   ChevronDown,
   ChevronUp,
+  Copy,
+  FileSearch,
   HardDrive,
   Laptop,
-  Loader2,
   Plug,
   Plus,
   Printer,
@@ -16,18 +18,19 @@ import {
   ShieldCheck,
   Smartphone,
   Speaker,
+  Terminal,
   Trash2,
   Tv,
   Wifi,
-  Zap,
 } from 'lucide-react';
 import { useSecurity } from '../context/SecurityContext';
 import {
-  buildLocalPortVerifyCommand,
+  buildLocalPortChecklist,
+  buildLocalPortCliCommands,
   evaluateLocalPortAudit,
   isStrictRfc1918Ipv4,
-  runLocalLanPortScan,
   type LocalPortAuditReport,
+  type LocalPortCliCommands,
 } from '../utils/localPortScanner';
 import {
   createWifiDeviceFromPreset,
@@ -40,8 +43,13 @@ import {
   type WifiDeviceType,
   type WifiSecurityMode,
 } from '../utils/wifiAudit';
+import {
+  parseDhcpLeaseText,
+  parseRawBannerText,
+  type DhcpDiagnosticSummary,
+  type RouterBannerDiagnostic,
+} from '../utils/wifiResistance';
 import { VisualRing } from './VisualRing';
-import { WifiResistanceLab } from './WifiResistanceLab';
 
 const WIFI_STORAGE_KEY = 'vigilys_wifi_devices_v1';
 
@@ -77,16 +85,22 @@ export function WifiIotTool() {
   const [customName, setCustomName] = useState('');
   const [customIp, setCustomIp] = useState('');
 
-  // Local LAN Port & Vulnerability Scanner (RFC 1918 strictly)
+  // Honest Local LAN Port Verification (CLI Commands + Manual Verified Checklist, RFC 1918 only)
   const [portTargetIp, setPortTargetIp] = useState('192.168.1.1');
-  const [portScanning, setPortScanning] = useState(false);
-  const [portProgress, setPortProgress] = useState<{
-    done: number;
-    total: number;
-    port: number;
-  } | null>(null);
   const [portError, setPortError] = useState<string | null>(null);
-  const [portReport, setPortReport] = useState<LocalPortAuditReport | null>(null);
+  const [portCommands, setPortCommands] = useState<LocalPortCliCommands | null>(() =>
+    buildLocalPortCliCommands('192.168.1.1')
+  );
+  const [portReport, setPortReport] = useState<LocalPortAuditReport | null>(() =>
+    buildLocalPortChecklist('192.168.1.1')
+  );
+  const [copiedCmd, setCopiedCmd] = useState<string | null>(null);
+
+  // Manual Paste Analyzer (DHCP Leases & Router Banners)
+  const [dhcpPaste, setDhcpPaste] = useState('');
+  const [dhcpResult, setDhcpResult] = useState<DhcpDiagnosticSummary | null>(null);
+  const [bannerPaste, setBannerPaste] = useState('');
+  const [bannerResult, setBannerResult] = useState<RouterBannerDiagnostic | null>(null);
 
   useEffect(() => {
     try {
@@ -107,7 +121,7 @@ export function WifiIotTool() {
         title:
           res.webrtcLeakedLocalIps.length > 0
             ? 'Fuite IP locale WebRTC détectée'
-            : 'Diagnostic réseau local terminé',
+            : 'Diagnostic réseau navigateur terminé',
         severity: res.webrtcLeakedLocalIps.length > 0 ? 'warning' : 'success',
       });
     } finally {
@@ -115,7 +129,7 @@ export function WifiIotTool() {
     }
   };
 
-  const handleRunPortScan = async (overrideIp?: string) => {
+  const handlePrepareCliChecklist = (overrideIp?: string) => {
     const target = (overrideIp ?? portTargetIp).trim();
     if (overrideIp) setPortTargetIp(target);
     setPortError(null);
@@ -125,25 +139,33 @@ export function WifiIotTool() {
       );
       return;
     }
-    setPortScanning(true);
-    setPortProgress({ done: 0, total: 13, port: 80 });
+    setPortCommands(buildLocalPortCliCommands(target));
+    setPortReport(buildLocalPortChecklist(target));
+  };
+
+  const copyCommand = async (id: string, cmd: string) => {
     try {
-      const report = await runLocalLanPortScan(target, (done, total, port) => {
-        setPortProgress({ done, total, port });
-      });
-      setPortReport(report);
-      pushToast({
-        title: `Scan ports ${report.targetIp} terminé · ${report.reachableCount} service${
-          report.reachableCount > 1 ? 's' : ''
-        } joignable${report.reachableCount > 1 ? 's' : ''}`,
-        severity:
-          report.criticalExposedCount > 0 || report.highExposedCount > 0 ? 'warning' : 'success',
-      });
-    } catch (err) {
-      setPortError(err instanceof Error ? err.message : 'Erreur pendant le scan de ports local.');
-    } finally {
-      setPortScanning(false);
+      await navigator.clipboard.writeText(cmd);
+      setCopiedCmd(id);
+      pushToast({ title: 'Commande copiée dans le presse-papiers', severity: 'info' });
+      window.setTimeout(() => setCopiedCmd((curr) => (curr === id ? null : curr)), 1800);
+    } catch {
+      pushToast({ title: 'Impossible de copier automatiquement', severity: 'warning' });
     }
+  };
+
+  const handleAnalyzeDhcp = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!dhcpPaste.trim()) return;
+    const gw = isStrictRfc1918Ipv4(portTargetIp) ? portTargetIp.trim() : '192.168.1.1';
+    setDhcpResult(parseDhcpLeaseText(dhcpPaste, gw));
+  };
+
+  const handleAnalyzeBanners = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!bannerPaste.trim()) return;
+    const gw = isStrictRfc1918Ipv4(portTargetIp) ? portTargetIp.trim() : '192.168.1.1';
+    setBannerResult(parseRawBannerText(bannerPaste, gw));
   };
 
   const addPreset = (presetIndex: number) => {
@@ -152,7 +174,7 @@ export function WifiIotTool() {
     const item = createWifiDeviceFromPreset(preset);
     setDevices((prev) => [item, ...prev].slice(0, 40));
     setExpandedId(item.id);
-    pushToast({ title: `${item.name} ajouté à l’audit`, severity: 'info' });
+    pushToast({ title: `${item.name} ajouté à la liste de contrôle`, severity: 'info' });
   };
 
   const handleAddCustom = (e: React.FormEvent) => {
@@ -196,14 +218,14 @@ export function WifiIotTool() {
     setDevices((prev) => prev.map((d) => (d.id === id ? { ...d, wifiProtocol } : d)));
   };
 
-  const handleHardenDevice = (id: string) => {
+  const handleMarkDeviceVerified = (id: string) => {
     setDevices((prev) => prev.map((d) => (d.id === id ? hardenWifiDevice(d) : d)));
-    pushToast({ title: 'Appareil durci · 0 faille IoT', severity: 'success' });
+    pushToast({ title: 'Appareil marqué comme vérifié (suivi manuel)', severity: 'success' });
   };
 
-  const handleHardenAll = () => {
+  const handleMarkAllVerified = () => {
     setDevices((prev) => prev.map(hardenWifiDevice));
-    pushToast({ title: 'Tous vos appareils Wi-Fi durcis', severity: 'success' });
+    pushToast({ title: 'Liste de contrôle marquée comme vérifiée', severity: 'success' });
   };
 
   const removeDevice = (id: string) => {
@@ -212,14 +234,8 @@ export function WifiIotTool() {
 
   return (
     <div className="space-y-8">
-      {/* 0. Local Wi-Fi Resistance Test + Automatic DHCP Leases & Router Banner Diagnostics */}
-      <WifiResistanceLab
-        devices={devices}
-        onSyncGatewayIp={(gwIp) => setPortTargetIp(gwIp)}
-      />
-
-      {/* 1. Hero Wi-Fi & IoT Diagnostic Card (Pure Obsidian Dark Theme) */}
-      <section className="bg-[#161513] border border-[#2A2723] rounded-3xl p-6 sm:p-8 space-y-6">
+      {/* 1. Hero Wi-Fi & IoT Hygiene Summary */}
+      <section className="bg-white dark:bg-[#161513] border border-[#E7E1D6] dark:border-[#2A2723] rounded-3xl p-6 sm:p-8 space-y-6">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-6">
           <div className="flex items-center gap-5">
             <VisualRing
@@ -235,13 +251,13 @@ export function WifiIotTool() {
               }
             />
             <div className="space-y-1">
-              <h2 className="font-display text-xl sm:text-2xl font-medium text-[#F2EFE9]">
-                Audit <span className="whitespace-nowrap">Wi-Fi</span>, Ports &amp; IoT local
+              <h2 className="font-display text-xl sm:text-2xl font-medium text-[#1F1D1A] dark:text-[#F2EFE9]">
+                Hygiène <span className="whitespace-nowrap">Wi-Fi</span>, Ports &amp; IoT local
               </h2>
-              <p className="text-xs text-[#9B9488] max-w-md">
+              <p className="text-xs text-[#5C554D] dark:text-[#A39B8F] max-w-md">
                 {posture.totalFlaws > 0
-                  ? `${posture.totalFlaws} faille${posture.totalFlaws > 1 ? 's' : ''} détectée${posture.totalFlaws > 1 ? 's' : ''} (${posture.criticalCount} critique${posture.criticalCount > 1 ? 's' : ''})`
-                  : 'Scanner de ports domestiques RFC 1918, sonde WebRTC/DoH et audit de vulnérabilités IoT.'}
+                  ? `${posture.totalFlaws} point${posture.totalFlaws > 1 ? 's' : ''} à vérifier (${posture.criticalCount} critique${posture.criticalCount > 1 ? 's' : ''})`
+                  : 'Commandes de vérification locale (nmap / PowerShell), analyseur DHCP/bannières et liste de contrôle IoT.'}
               </p>
             </div>
           </div>
@@ -251,19 +267,19 @@ export function WifiIotTool() {
               type="button"
               onClick={() => void handleRunProbe()}
               disabled={probing}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full text-xs font-semibold bg-[#38C693] hover:bg-[#49D3A2] text-[#0E0D0C] cursor-pointer disabled:opacity-50"
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full text-xs font-semibold bg-[#1F5E43] hover:bg-[#174A34] text-white dark:bg-[#38C693] dark:hover:bg-[#49D3A2] dark:text-[#0E0D0C] cursor-pointer disabled:opacity-50"
             >
               <Radar className={`w-3.5 h-3.5 ${probing ? 'animate-spin' : ''}`} aria-hidden="true" />
-              <span>{probing ? 'Analyse...' : 'Sonder le Wi-Fi'}</span>
+              <span>{probing ? 'Analyse...' : 'Tester WebRTC & DoH'}</span>
             </button>
             {posture.totalFlaws > 0 && (
               <button
                 type="button"
-                onClick={handleHardenAll}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-full text-xs font-medium border border-[#3A352E] text-[#CFC8BC] hover:bg-[#1F1D1A] cursor-pointer"
+                onClick={handleMarkAllVerified}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-full text-xs font-medium border border-[#DDD6C9] dark:border-[#3A352E] text-[#1F1D1A] dark:text-[#CFC8BC] hover:bg-[#FAF8F4] dark:hover:bg-[#1F1D1A] cursor-pointer"
               >
-                <Zap className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Tout durcir</span>
+                <CheckCheck className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Tout marquer comme vérifié</span>
               </button>
             )}
           </div>
@@ -271,22 +287,30 @@ export function WifiIotTool() {
 
         {/* Live Browser Local Network Probe Results */}
         {probe && (
-          <div className="pt-4 border-t border-[#26231F] grid grid-cols-2 sm:grid-cols-4 gap-3">
-            <div className="p-3.5 rounded-2xl bg-[#12110F] border border-[#26231F]">
-              <p className="text-[10px] font-mono uppercase text-[#8E877C]">Transport</p>
+          <div className="pt-4 border-t border-[#E7E1D6] dark:border-[#26231F] grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <div className="p-3.5 rounded-2xl bg-[#FAF8F4] dark:bg-[#12110F] border border-[#E7E1D6] dark:border-[#26231F]">
+              <p className="text-[10px] font-mono uppercase text-[#5C554D] dark:text-[#A39B8F]">
+                Transport
+              </p>
               <p
                 className={`text-xs font-semibold mt-1 ${
-                  probe.isHttps ? 'text-[#38C693]' : 'text-[#E05A47]'
+                  probe.isHttps
+                    ? 'text-[#1F5E43] dark:text-[#38C693]'
+                    : 'text-[#B83824] dark:text-[#E57A61]'
                 }`}
               >
                 {probe.isHttps ? 'HTTPS / TLS actif' : 'Local HTTP'}
               </p>
             </div>
-            <div className="p-3.5 rounded-2xl bg-[#12110F] border border-[#26231F]">
-              <p className="text-[10px] font-mono uppercase text-[#8E877C]">Fuite IP WebRTC</p>
+            <div className="p-3.5 rounded-2xl bg-[#FAF8F4] dark:bg-[#12110F] border border-[#E7E1D6] dark:border-[#26231F]">
+              <p className="text-[10px] font-mono uppercase text-[#5C554D] dark:text-[#A39B8F]">
+                Fuite IP WebRTC
+              </p>
               <p
                 className={`text-xs font-semibold mt-1 font-mono ${
-                  probe.webrtcLeakedLocalIps.length === 0 ? 'text-[#38C693]' : 'text-[#E05A47]'
+                  probe.webrtcLeakedLocalIps.length === 0
+                    ? 'text-[#1F5E43] dark:text-[#38C693]'
+                    : 'text-[#B83824] dark:text-[#E57A61]'
                 }`}
               >
                 {probe.webrtcLeakedLocalIps.length === 0
@@ -294,19 +318,25 @@ export function WifiIotTool() {
                   : probe.webrtcLeakedLocalIps.join(', ')}
               </p>
             </div>
-            <div className="p-3.5 rounded-2xl bg-[#12110F] border border-[#26231F]">
-              <p className="text-[10px] font-mono uppercase text-[#8E877C]">DNS chiffré (DoH)</p>
+            <div className="p-3.5 rounded-2xl bg-[#FAF8F4] dark:bg-[#12110F] border border-[#E7E1D6] dark:border-[#26231F]">
+              <p className="text-[10px] font-mono uppercase text-[#5C554D] dark:text-[#A39B8F]">
+                Joignabilité DoH
+              </p>
               <p
                 className={`text-xs font-semibold mt-1 ${
-                  probe.dohEncryptedDnsOk ? 'text-[#38C693]' : 'text-[#E8A849]'
+                  probe.dohEncryptedDnsOk
+                    ? 'text-[#1F5E43] dark:text-[#38C693]'
+                    : 'text-[#8F5A0C] dark:text-[#E8A849]'
                 }`}
               >
                 {probe.dohEncryptedDnsOk ? 'Joignable' : 'Bloqué / Filtré'}
               </p>
             </div>
-            <div className="p-3.5 rounded-2xl bg-[#12110F] border border-[#26231F]">
-              <p className="text-[10px] font-mono uppercase text-[#8E877C]">Lien local</p>
-              <p className="text-xs font-semibold font-mono text-[#F2EFE9] mt-1">
+            <div className="p-3.5 rounded-2xl bg-[#FAF8F4] dark:bg-[#12110F] border border-[#E7E1D6] dark:border-[#26231F]">
+              <p className="text-[10px] font-mono uppercase text-[#5C554D] dark:text-[#A39B8F]">
+                Lien local
+              </p>
+              <p className="text-xs font-semibold font-mono text-[#1F1D1A] dark:text-[#F2EFE9] mt-1">
                 {probe.effectiveType}
                 {probe.rttMs !== null ? ` · ${probe.rttMs}ms` : ''}
               </p>
@@ -315,24 +345,24 @@ export function WifiIotTool() {
         )}
       </section>
 
-      {/* 2. Defensive Local LAN Port & Vulnerability Scanner */}
+      {/* 2. Honest CLI Port Verification Commands + Manual Port Checklist */}
       <section
-        aria-label="Scanner de ports et vulnérabilités locales Wi-Fi"
+        aria-label="Vérification locale des ports via terminal"
         data-testid="local-port-scanner"
-        className="bg-[#161513] border border-[#2A2723] rounded-3xl p-6 space-y-5"
+        className="bg-white dark:bg-[#161513] border border-[#E7E1D6] dark:border-[#2A2723] rounded-3xl p-6 space-y-5"
       >
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="space-y-1 max-w-2xl">
-            <p className="text-[10px] font-mono uppercase text-[#38C693]">
-              Audit défensif LAN · Strictement limité aux IP privées RFC 1918
+            <p className="text-[10px] font-mono uppercase text-[#1F5E43] dark:text-[#38C693]">
+              Vérification locale RFC 1918 · Commandes terminal en lecture seule
             </p>
-            <h3 className="font-display text-lg font-medium text-[#F2EFE9]">
-              Scanner de ports &amp; services exposés sur votre Wi-Fi
+            <h3 className="font-display text-lg font-medium text-[#1F1D1A] dark:text-[#F2EFE9]">
+              Audit des ports exposés sur votre réseau local
             </h3>
-            <p className="text-xs text-[#9B9488]">
-              Teste depuis votre navigateur les interfaces d’administration HTTP/HTTPS, NAS, caméras
-              IP et hubs domotiques de votre réseau local, et signale les ports critiques à fermer
-              sur votre box (Telnet 23, SMB 445, UPnP 1900, RDP 3389).
+            <p className="text-xs text-[#5C554D] dark:text-[#A39B8F]">
+              Un navigateur ne peut pas scanner les ports TCP/UDP arbitraires de votre box. Exécutez
+              l’une des commandes ci-dessous dans votre terminal local puis cochez les ports ouverts
+              ou fermés pour calculer le risque réel.
             </p>
           </div>
           {portReport && (
@@ -357,11 +387,11 @@ export function WifiIotTool() {
               <button
                 key={p.ip}
                 type="button"
-                onClick={() => setPortTargetIp(p.ip)}
+                onClick={() => handlePrepareCliChecklist(p.ip)}
                 className={`px-3 py-1 rounded-full text-[11px] font-mono cursor-pointer transition-colors ${
                   portTargetIp === p.ip
-                    ? 'bg-[#38C693]/15 text-[#38C693] border border-[#38C693]/35'
-                    : 'bg-[#12110F] border border-[#26231F] text-[#9B9488] hover:text-[#F2EFE9]'
+                    ? 'bg-[#1F5E43]/15 text-[#1F5E43] border border-[#1F5E43]/35 dark:bg-[#38C693]/15 dark:text-[#38C693] dark:border-[#38C693]/35'
+                    : 'bg-[#FAF8F4] dark:bg-[#12110F] border border-[#E7E1D6] dark:border-[#26231F] text-[#5C554D] dark:text-[#A39B8F] hover:text-[#1F1D1A] dark:hover:text-[#F2EFE9]'
                 }`}
               >
                 {p.label}
@@ -372,7 +402,7 @@ export function WifiIotTool() {
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              void handleRunPortScan();
+              handlePrepareCliChecklist();
             }}
             className="flex flex-col sm:flex-row gap-2"
           >
@@ -381,155 +411,272 @@ export function WifiIotTool() {
               value={portTargetIp}
               onChange={(e) => setPortTargetIp(e.target.value)}
               placeholder="IP locale RFC 1918 (ex: 192.168.1.1)"
-              aria-label="Adresse IP locale à scanner"
-              className="flex-1 px-4 py-2.5 text-xs font-mono rounded-full bg-[#0E0D0C] border border-[#2E2A25] text-[#F2EFE9]"
+              aria-label="Adresse IP locale à vérifier"
+              className="flex-1 px-4 py-2.5 text-xs font-mono rounded-full bg-[#FAF8F4] dark:bg-[#0E0D0C] border border-[#DDD6C9] dark:border-[#2E2A25] text-[#1F1D1A] dark:text-[#F2EFE9]"
             />
             <button
               type="submit"
-              disabled={portScanning}
-              className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-full text-xs font-semibold bg-[#38C693] hover:bg-[#49D3A2] text-[#0E0D0C] cursor-pointer disabled:opacity-50 shrink-0"
+              className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-full text-xs font-semibold bg-[#1F5E43] hover:bg-[#174A34] text-white dark:bg-[#38C693] dark:hover:bg-[#49D3A2] dark:text-[#0E0D0C] cursor-pointer shrink-0"
             >
-              {portScanning ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
-              ) : (
-                <Radar className="w-3.5 h-3.5" aria-hidden="true" />
-              )}
-              <span>{portScanning ? 'Scan des ports...' : 'Lancer le scan de ports'}</span>
+              <Terminal className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Générer commandes &amp; grille</span>
             </button>
           </form>
         </div>
 
-        {/* Live Scan Progress Bar */}
-        {portScanning && portProgress && (
-          <div className="p-3.5 rounded-2xl bg-[#12110F] border border-[#26231F] space-y-2">
-            <div className="flex items-center justify-between text-[11px] font-mono text-[#CFC8BC]">
-              <span>
-                Sonde active sur {portTargetIp} · Port {portProgress.port}
-              </span>
-              <span className="text-[#38C693]">
-                {portProgress.done}/{portProgress.total}
-              </span>
-            </div>
-            <div className="h-1.5 rounded-full bg-[#0E0D0C] overflow-hidden">
-              <div
-                className="h-full rounded-full bg-[#38C693] transition-all duration-200"
-                style={{ width: `${Math.round((portProgress.done / portProgress.total) * 100)}%` }}
-              />
-            </div>
-          </div>
-        )}
-
         {portError && (
-          <div className="p-3.5 rounded-2xl bg-[#221614] border border-[#E05A47]/40 flex items-center gap-2 text-xs text-[#E8B4AC]">
-            <ShieldAlert className="w-4 h-4 text-[#E05A47] shrink-0" aria-hidden="true" />
+          <div
+            role="alert"
+            className="p-3.5 rounded-2xl bg-[#FFF3F1] dark:bg-[#221614] border border-[#B83824]/35 dark:border-[#E05A47]/40 flex items-center gap-2 text-xs text-[#B83824] dark:text-[#E8B4AC]"
+          >
+            <ShieldAlert className="w-4 h-4 shrink-0" aria-hidden="true" />
             <span>{portError}</span>
           </div>
         )}
 
-        {/* Port Audit Results Grid */}
-        {portReport && (
-          <div className="space-y-4">
-            <div className="p-3.5 rounded-2xl bg-[#12110F] border border-[#26231F] flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs">
-              <div className="space-y-0.5 min-w-0">
-                <p className="text-[#CFC8BC]">
-                  Vérification complète sans limite navigateur (Mac / Linux) : cliquez sur un port
-                  détecté ouvert ci-dessous pour recalculer le risque en direct.
-                </p>
-                <code className="block text-[11px] font-mono text-[#8E877C] truncate">
-                  {buildLocalPortVerifyCommand(portReport.targetIp)}
+        {/* Copyable CLI Commands (nmap & PowerShell Test-NetConnection) */}
+        {portCommands && (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {[
+              { id: 'nmap', label: 'Linux / macOS (nmap)', cmd: portCommands.nmap },
+              {
+                id: 'ps',
+                label: 'Windows (PowerShell Test-NetConnection)',
+                cmd: portCommands.powershell,
+              },
+            ].map((item) => (
+              <div
+                key={item.id}
+                className="p-3.5 rounded-2xl bg-[#FAF8F4] dark:bg-[#12110F] border border-[#E7E1D6] dark:border-[#26231F] space-y-2"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[10px] font-mono uppercase text-[#1F5E43] dark:text-[#38C693]">
+                    {item.label}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void copyCommand(item.id, item.cmd)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-mono border border-[#DDD6C9] dark:border-[#3A352E] text-[#1F1D1A] dark:text-[#F2EFE9] hover:border-[#1F5E43] dark:hover:border-[#38C693] cursor-pointer"
+                  >
+                    {copiedCmd === item.id ? (
+                      <Check className="w-3 h-3 text-[#1F5E43] dark:text-[#38C693]" />
+                    ) : (
+                      <Copy className="w-3 h-3" />
+                    )}
+                    <span>{copiedCmd === item.id ? 'Copié' : 'Copier'}</span>
+                  </button>
+                </div>
+                <code className="block text-[11px] font-mono text-[#1F1D1A] dark:text-[#CFC8BC] break-all">
+                  {item.cmd}
                 </code>
               </div>
-              <button
-                type="button"
-                onClick={async () => {
-                  try {
-                    await navigator.clipboard.writeText(
-                      buildLocalPortVerifyCommand(portReport.targetIp)
-                    );
-                    pushToast({ title: 'Commande de vérification LAN copiée', severity: 'info' });
-                  } catch {
-                    // ignore
-                  }
-                }}
-                className="px-3 py-1.5 rounded-full text-[11px] font-mono border border-[#3A352E] text-[#F2EFE9] hover:border-[#38C693] cursor-pointer shrink-0"
-              >
-                Copier commande
-              </button>
-            </div>
+            ))}
+          </div>
+        )}
+
+        {/* Honest Manual Port State Toggles */}
+        {portReport && (
+          <div className="space-y-4">
+            <p className="text-xs text-[#5C554D] dark:text-[#A39B8F]">
+              Cliquez sur le statut d’un port après exécution de la commande pour enregistrer s’il
+              est <strong className="text-[#1F1D1A] dark:text-[#F2EFE9]">Ouvert</strong> ou{' '}
+              <strong className="text-[#1F1D1A] dark:text-[#F2EFE9]">Fermé</strong> ({portReport.testedCount}/
+              {portReport.entries.length} vérifiés) :
+            </p>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-              {portReport.entries.map((entry) => (
-                <div
-                  key={entry.port}
-                  className="p-3.5 rounded-2xl bg-[#12110F] border border-[#26231F] space-y-1.5"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-mono font-semibold text-[#F2EFE9]">
-                      :{entry.port} · {entry.protocol}
-                    </span>
-                    <button
-                      type="button"
-                      title="Cliquer pour basculer Ouvert / Fermé après vérification"
-                      onClick={() => {
-                        const nextEntries = portReport.entries.map((item) =>
-                          item.port === entry.port
-                            ? {
-                                ...item,
-                                state:
-                                  item.state === 'reachable'
-                                    ? ('closed' as const)
-                                    : ('reachable' as const),
-                              }
-                            : item
-                        );
-                        setPortReport(evaluateLocalPortAudit(portReport.targetIp, nextEntries));
-                      }}
-                      className={`text-[10px] font-mono px-2 py-0.5 rounded-full cursor-pointer transition-colors ${
-                        entry.state === 'reachable'
-                          ? entry.risk === 'low'
-                            ? 'bg-[#38C693]/15 text-[#38C693]'
-                            : 'bg-[#E05A47]/15 text-[#E05A47]'
-                          : entry.state === 'browser_blocked'
-                            ? 'bg-[#E8A849]/15 text-[#E8A849]'
-                            : 'bg-[#1F1D1A] text-[#8E877C]'
-                      }`}
-                    >
-                      {entry.state === 'reachable'
-                        ? `Ouvert${entry.latencyMs ? ` (${entry.latencyMs}ms)` : ''}`
-                        : entry.state === 'browser_blocked'
-                          ? 'À vérifier'
-                          : 'Fermé / Filtré'}
-                    </button>
+              {portReport.entries.map((entry) => {
+                const nextState =
+                  entry.state === 'untested'
+                    ? ('closed' as const)
+                    : entry.state === 'closed'
+                      ? ('reachable' as const)
+                      : ('untested' as const);
+                return (
+                  <div
+                    key={entry.port}
+                    className="p-3.5 rounded-2xl bg-[#FAF8F4] dark:bg-[#12110F] border border-[#E7E1D6] dark:border-[#26231F] space-y-1.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-mono font-semibold text-[#1F1D1A] dark:text-[#F2EFE9]">
+                        :{entry.port} · {entry.protocol}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const nextEntries = portReport.entries.map((item) =>
+                            item.port === entry.port ? { ...item, state: nextState } : item
+                          );
+                          setPortReport(evaluateLocalPortAudit(portReport.targetIp, nextEntries));
+                        }}
+                        className={`text-[10px] font-mono px-2.5 py-0.5 rounded-full cursor-pointer transition-colors ${
+                          entry.state === 'reachable'
+                            ? entry.risk === 'low'
+                              ? 'bg-[#1F5E43]/15 text-[#1F5E43] dark:bg-[#38C693]/15 dark:text-[#38C693]'
+                              : 'bg-[#B83824]/15 text-[#B83824] dark:bg-[#E05A47]/15 dark:text-[#E57A61]'
+                            : entry.state === 'closed'
+                              ? 'bg-[#1F5E43]/15 text-[#1F5E43] dark:bg-[#38C693]/15 dark:text-[#38C693]'
+                              : 'bg-[#EDE7DC] text-[#5C554D] dark:bg-[#1F1D1A] dark:text-[#A39B8F]'
+                        }`}
+                      >
+                        {entry.state === 'reachable'
+                          ? 'Ouvert'
+                          : entry.state === 'closed'
+                            ? 'Fermé'
+                            : 'Non testé'}
+                      </button>
+                    </div>
+                    <p className="text-xs font-medium text-[#1F1D1A] dark:text-[#CFC8BC]">
+                      {entry.service}
+                    </p>
+                    <p className="text-[11px] text-[#5C554D] dark:text-[#A39B8F] leading-snug">
+                      {entry.remediation}
+                    </p>
                   </div>
-                  <p className="text-xs font-medium text-[#CFC8BC]">{entry.service}</p>
-                  <p className="text-[11px] text-[#8E877C] leading-snug">{entry.remediation}</p>
-                </div>
-              ))}
-            </div>
-
-            <div className="p-4 rounded-2xl bg-[#12110F] border border-[#26231F] space-y-2">
-              <p className="text-[10px] font-mono uppercase text-[#38C693]">
-                Actions de durcissement routeur / box recommandées
-              </p>
-              <ul className="space-y-1.5 text-xs text-[#CFC8BC]">
-                {portReport.routerHardeningSteps.map((step) => (
-                  <li key={step} className="flex items-start gap-2">
-                    <ShieldCheck className="w-3.5 h-3.5 text-[#38C693] shrink-0 mt-0.5" />
-                    <span>{step}</span>
-                  </li>
-                ))}
-              </ul>
+                );
+              })}
             </div>
           </div>
         )}
       </section>
 
-      {/* 3. Home Wi-Fi & IoT Device Inventory */}
-      <section className="bg-[#161513] border border-[#2A2723] rounded-3xl p-6 space-y-5">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <h3 className="font-display text-lg font-medium text-[#F2EFE9]">
-            Appareils Wi-Fi &amp; IoT ({devices.length})
+      {/* 3. Manual Paste Analyzer for DHCP Leases & Router Banners */}
+      <section className="bg-white dark:bg-[#161513] border border-[#E7E1D6] dark:border-[#2A2723] rounded-3xl p-6 space-y-5">
+        <div className="space-y-1">
+          <p className="text-[10px] font-mono uppercase text-[#1F5E43] dark:text-[#38C693]">
+            Analyse locale hors-ligne · Aucun envoi serveur
+          </p>
+          <h3 className="font-display text-lg font-medium text-[#1F1D1A] dark:text-[#F2EFE9]">
+            Analyseur manuel de baux DHCP &amp; bannières routeur
           </h3>
+          <p className="text-xs text-[#5C554D] dark:text-[#A39B8F]">
+            Collez ici la table DHCP de votre box (format <code className="font-mono">IP MAC nom</code>)
+            ou les bannières renvoyées par <code className="font-mono">nmap -sV</code> /{' '}
+            <code className="font-mono">curl -I</code>.
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          {/* DHCP Lease Paste Analyzer */}
+          <form onSubmit={handleAnalyzeDhcp} className="space-y-3">
+            <label htmlFor="dhcp-paste-input" className="block text-xs font-medium text-[#1F1D1A] dark:text-[#F2EFE9]">
+              Baux DHCP (dnsmasq / OpenWrt / box opérateur)
+            </label>
+            <textarea
+              id="dhcp-paste-input"
+              rows={4}
+              value={dhcpPaste}
+              onChange={(e) => setDhcpPaste(e.target.value)}
+              placeholder={'192.168.1.24  B8:27:EB:11:22:33  raspberrypi\n192.168.1.51  AC:84:C6:44:55:66  camera-entree guest'}
+              className="w-full p-3 text-xs font-mono rounded-2xl bg-[#FAF8F4] dark:bg-[#0E0D0C] border border-[#DDD6C9] dark:border-[#2E2A25] text-[#1F1D1A] dark:text-[#F2EFE9]"
+            />
+            <button
+              type="submit"
+              disabled={!dhcpPaste.trim()}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-semibold bg-[#1F1D1A] text-white dark:bg-[#F2EFE9] dark:text-[#0E0D0C] cursor-pointer disabled:opacity-45"
+            >
+              <FileSearch className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Analyser les baux DHCP</span>
+            </button>
+
+            {dhcpResult && (
+              <div className="p-3.5 rounded-2xl bg-[#FAF8F4] dark:bg-[#12110F] border border-[#E7E1D6] dark:border-[#26231F] space-y-2 text-xs">
+                <p className="font-mono font-semibold text-[#1F1D1A] dark:text-[#F2EFE9]">
+                  {dhcpResult.activeCount} appareil(s) détecté(s) · Score {dhcpResult.score}/100 ·{' '}
+                  {dhcpResult.criticalCount} critique(s)
+                </p>
+                {dhcpResult.leases.map((lease) => (
+                  <div
+                    key={lease.id}
+                    className="pt-2 border-t border-[#E7E1D6] dark:border-[#221F1B] flex items-center justify-between gap-2"
+                  >
+                    <div className="min-w-0">
+                      <p className="font-mono text-[#1F1D1A] dark:text-[#F2EFE9] truncate">
+                        {lease.hostname} ({lease.ip}) · {lease.vendor}
+                      </p>
+                      <p className="text-[11px] text-[#5C554D] dark:text-[#A39B8F]">
+                        {lease.finding} — {lease.fix}
+                      </p>
+                    </div>
+                    <span
+                      className={`text-[10px] font-mono px-2 py-0.5 rounded-full shrink-0 ${
+                        lease.risk === 'safe'
+                          ? 'bg-[#1F5E43]/15 text-[#1F5E43] dark:bg-[#38C693]/15 dark:text-[#38C693]'
+                          : lease.risk === 'critical'
+                            ? 'bg-[#B83824]/15 text-[#B83824] dark:bg-[#E05A47]/15 dark:text-[#E57A61]'
+                            : 'bg-[#8F5A0C]/15 text-[#8F5A0C] dark:bg-[#E8A849]/15 dark:text-[#E8A849]'
+                      }`}
+                    >
+                      {lease.risk === 'safe'
+                        ? 'Sain'
+                        : lease.risk === 'critical'
+                          ? 'Critique'
+                          : 'Vigilance'}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </form>
+
+          {/* Router Banner Paste Analyzer */}
+          <form onSubmit={handleAnalyzeBanners} className="space-y-3">
+            <label htmlFor="banner-paste-input" className="block text-xs font-medium text-[#1F1D1A] dark:text-[#F2EFE9]">
+              Bannières services / routeur (HTTP, SSH, UPnP, TR-069)
+            </label>
+            <textarea
+              id="banner-paste-input"
+              rows={4}
+              value={bannerPaste}
+              onChange={(e) => setBannerPaste(e.target.value)}
+              placeholder={'Server: mini_httpd/1.19\nSSH-2.0-dropbear_2019.78\nSERVER: Linux/4.9 UPnP/1.1 MiniUPnPd/2.1'}
+              className="w-full p-3 text-xs font-mono rounded-2xl bg-[#FAF8F4] dark:bg-[#0E0D0C] border border-[#DDD6C9] dark:border-[#2E2A25] text-[#1F1D1A] dark:text-[#F2EFE9]"
+            />
+            <button
+              type="submit"
+              disabled={!bannerPaste.trim()}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-semibold bg-[#1F1D1A] text-white dark:bg-[#F2EFE9] dark:text-[#0E0D0C] cursor-pointer disabled:opacity-45"
+            >
+              <FileSearch className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Analyser les bannières</span>
+            </button>
+
+            {bannerResult && (
+              <div className="p-3.5 rounded-2xl bg-[#FAF8F4] dark:bg-[#12110F] border border-[#E7E1D6] dark:border-[#26231F] space-y-2 text-xs">
+                <p className="font-mono font-semibold text-[#1F1D1A] dark:text-[#F2EFE9]">
+                  {bannerResult.banners.length} bannière(s) · Score {bannerResult.score}/100 ·{' '}
+                  {bannerResult.criticalCount} critique(s)
+                </p>
+                {bannerResult.banners.map((b) => (
+                  <div
+                    key={b.id}
+                    className="pt-2 border-t border-[#E7E1D6] dark:border-[#221F1B] space-y-0.5"
+                  >
+                    <p className="font-mono text-[#1F1D1A] dark:text-[#F2EFE9]">
+                      :{b.port} {b.service} — {b.issue}
+                    </p>
+                    <p className="text-[11px] text-[#5C554D] dark:text-[#A39B8F]">
+                      {b.fix}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            )}
+          </form>
+        </div>
+      </section>
+
+      {/* 4. Honest Manual IoT Device Checklist */}
+      <section className="bg-white dark:bg-[#161513] border border-[#E7E1D6] dark:border-[#2A2723] rounded-3xl p-6 space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 className="font-display text-lg font-medium text-[#1F1D1A] dark:text-[#F2EFE9]">
+              Liste de contrôle Wi-Fi &amp; IoT ({devices.length})
+            </h3>
+            <p className="text-xs text-[#5C554D] dark:text-[#A39B8F]">
+              Suivi manuel des bonnes pratiques effectuées dans l’interface de votre box ou appareil.
+            </p>
+          </div>
         </div>
 
         <div className="flex flex-wrap gap-2">
@@ -540,11 +687,11 @@ export function WifiIotTool() {
                 key={preset.label}
                 type="button"
                 onClick={() => addPreset(idx)}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-medium bg-[#12110F] border border-[#26231F] text-[#F2EFE9] hover:border-[#3A352E] transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-medium bg-[#FAF8F4] dark:bg-[#12110F] border border-[#E7E1D6] dark:border-[#26231F] text-[#1F1D1A] dark:text-[#F2EFE9] hover:border-[#1F5E43] dark:hover:border-[#3A352E] transition-colors cursor-pointer"
               >
-                <Icon className="w-3.5 h-3.5 text-[#38C693]" aria-hidden="true" />
+                <Icon className="w-3.5 h-3.5 text-[#1F5E43] dark:text-[#38C693]" aria-hidden="true" />
                 <span>{preset.label}</span>
-                <Plus className="w-3 h-3 text-[#8E877C]" aria-hidden="true" />
+                <Plus className="w-3 h-3 text-[#5C554D] dark:text-[#A39B8F]" aria-hidden="true" />
               </button>
             );
           })}
@@ -557,7 +704,7 @@ export function WifiIotTool() {
             onChange={(e) => setCustomName(e.target.value)}
             placeholder="Nom de l’appareil (ex: Thermostat salon)"
             aria-label="Nom de l'appareil Wi-Fi"
-            className="flex-1 min-w-[180px] px-3.5 py-2 text-xs rounded-full border border-[#2E2A25] bg-[#0E0D0C] text-[#F2EFE9]"
+            className="flex-1 min-w-[180px] px-3.5 py-2 text-xs rounded-full border border-[#DDD6C9] dark:border-[#2E2A25] bg-[#FAF8F4] dark:bg-[#0E0D0C] text-[#1F1D1A] dark:text-[#F2EFE9]"
           />
           <input
             type="text"
@@ -565,11 +712,11 @@ export function WifiIotTool() {
             onChange={(e) => setCustomIp(e.target.value)}
             placeholder="IP locale (ex: 192.168.1.42)"
             aria-label="Adresse IP locale"
-            className="w-44 px-3.5 py-2 text-xs font-mono rounded-full border border-[#2E2A25] bg-[#0E0D0C] text-[#F2EFE9]"
+            className="w-44 px-3.5 py-2 text-xs font-mono rounded-full border border-[#DDD6C9] dark:border-[#2E2A25] bg-[#FAF8F4] dark:bg-[#0E0D0C] text-[#1F1D1A] dark:text-[#F2EFE9]"
           />
           <button
             type="submit"
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-semibold bg-[#F2EFE9] text-[#0E0D0C] cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-semibold bg-[#1F1D1A] text-white dark:bg-[#F2EFE9] dark:text-[#0E0D0C] cursor-pointer"
           >
             <Plus className="w-3.5 h-3.5" aria-hidden="true" />
             <span>Ajouter</span>
@@ -577,10 +724,10 @@ export function WifiIotTool() {
         </form>
 
         {devices.length === 0 ? (
-          <div className="py-10 flex flex-col items-center gap-2 text-[#8E877C]">
+          <div className="py-10 flex flex-col items-center gap-2 text-[#5C554D] dark:text-[#A39B8F]">
             <Wifi className="w-6 h-6" aria-hidden="true" />
             <span className="text-xs">
-              Sélectionnez un appareil ci-dessus pour auditer ses failles IoT et scanner ses ports
+              Ajoutez un appareil ci-dessus pour suivre manuellement sa configuration Wi-Fi et IoT
             </span>
           </div>
         ) : (
@@ -592,7 +739,7 @@ export function WifiIotTool() {
               return (
                 <div
                   key={dev.id}
-                  className="rounded-2xl bg-[#12110F] border border-[#26231F]"
+                  className="rounded-2xl bg-[#FAF8F4] dark:bg-[#12110F] border border-[#E7E1D6] dark:border-[#26231F]"
                 >
                   <div className="p-4 flex items-center justify-between gap-3">
                     <button
@@ -604,29 +751,29 @@ export function WifiIotTool() {
                       <span
                         className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 ${
                           audit.riskLevel === 'Sain'
-                            ? 'bg-[#38C693]/12 text-[#38C693]'
+                            ? 'bg-[#1F5E43]/12 text-[#1F5E43] dark:bg-[#38C693]/12 dark:text-[#38C693]'
                             : audit.riskLevel === 'Critique'
-                              ? 'bg-[#E05A47]/12 text-[#E05A47]'
-                              : 'bg-[#E8A849]/12 text-[#E8A849]'
+                              ? 'bg-[#B83824]/12 text-[#B83824] dark:bg-[#E05A47]/12 dark:text-[#E57A61]'
+                              : 'bg-[#8F5A0C]/12 text-[#8F5A0C] dark:bg-[#E8A849]/12 dark:text-[#E8A849]'
                         }`}
                       >
                         <Icon className="w-4 h-4" aria-hidden="true" />
                       </span>
                       <div className="min-w-0 flex-1">
-                        <p className="text-sm font-semibold text-[#F2EFE9] truncate">
+                        <p className="text-sm font-semibold text-[#1F1D1A] dark:text-[#F2EFE9] truncate">
                           {dev.name}{' '}
-                          <span className="font-mono font-normal text-[11px] text-[#8E877C]">
+                          <span className="font-mono font-normal text-[11px] text-[#5C554D] dark:text-[#A39B8F]">
                             · {dev.ipHint}
                           </span>
                         </p>
-                        <p className="text-[11px] font-mono text-[#9B9488]">
+                        <p className="text-[11px] font-mono text-[#5C554D] dark:text-[#A39B8F]">
                           {audit.score}/100 · {audit.riskLevel} · {dev.wifiProtocol}
                           {audit.vulnerabilities.length > 0
-                            ? ` · ${audit.vulnerabilities.length} faille${audit.vulnerabilities.length > 1 ? 's' : ''}`
+                            ? ` · ${audit.vulnerabilities.length} point${audit.vulnerabilities.length > 1 ? 's' : ''} restant${audit.vulnerabilities.length > 1 ? 's' : ''}`
                             : ''}
                         </p>
                       </div>
-                      <span className="text-[#8E877C] shrink-0">
+                      <span className="text-[#5C554D] dark:text-[#A39B8F] shrink-0">
                         {isOpen ? (
                           <ChevronUp className="w-4 h-4" aria-hidden="true" />
                         ) : (
@@ -639,27 +786,29 @@ export function WifiIotTool() {
                       {isStrictRfc1918Ipv4(dev.ipHint) && (
                         <button
                           type="button"
-                          onClick={() => void handleRunPortScan(dev.ipHint)}
-                          className="px-2.5 py-1 rounded-full text-[11px] font-mono border border-[#3A352E] text-[#CFC8BC] hover:border-[#38C693] hover:text-[#38C693] cursor-pointer"
+                          onClick={() => handlePrepareCliChecklist(dev.ipHint)}
+                          className="px-2.5 py-1 rounded-full text-[11px] font-mono border border-[#DDD6C9] dark:border-[#3A352E] text-[#1F1D1A] dark:text-[#CFC8BC] hover:border-[#1F5E43] dark:hover:border-[#38C693] cursor-pointer"
                         >
-                          Ports
+                          Ports CLI
                         </button>
                       )}
                       {audit.vulnerabilities.length > 0 && (
                         <button
                           type="button"
-                          onClick={() => handleHardenDevice(dev.id)}
-                          aria-label={`Durcir ${dev.name}`}
-                          className="w-8 h-8 rounded-full inline-flex items-center justify-center bg-[#38C693] text-[#0E0D0C] cursor-pointer"
+                          onClick={() => handleMarkDeviceVerified(dev.id)}
+                          aria-label={`Marquer ${dev.name} comme vérifié`}
+                          title="Marquer comme vérifié"
+                          className="px-2.5 py-1 rounded-full inline-flex items-center gap-1 text-[11px] font-semibold bg-[#1F5E43] text-white dark:bg-[#38C693] dark:text-[#0E0D0C] cursor-pointer"
                         >
-                          <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                          <Check className="w-3 h-3" aria-hidden="true" />
+                          <span className="hidden sm:inline">Vérifié</span>
                         </button>
                       )}
                       <button
                         type="button"
                         onClick={() => removeDevice(dev.id)}
                         aria-label={`Supprimer ${dev.name}`}
-                        className="w-8 h-8 rounded-full inline-flex items-center justify-center text-[#8E877C] hover:text-[#E05A47] cursor-pointer"
+                        className="w-8 h-8 rounded-full inline-flex items-center justify-center text-[#5C554D] dark:text-[#A39B8F] hover:text-[#B83824] dark:hover:text-[#E57A61] cursor-pointer"
                       >
                         <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                       </button>
@@ -667,13 +816,13 @@ export function WifiIotTool() {
                   </div>
 
                   {isOpen && (
-                    <div className="px-4 pb-4 pt-3 border-t border-[#26231F] space-y-4">
+                    <div className="px-4 pb-4 pt-3 border-t border-[#E7E1D6] dark:border-[#26231F] space-y-4">
                       {/* Protocol selector */}
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="text-[10px] font-mono uppercase text-[#8E877C]">
+                        <span className="text-[10px] font-mono uppercase text-[#5C554D] dark:text-[#A39B8F]">
                           Chiffrement Wi-Fi
                         </span>
-                        <div className="inline-flex items-center p-0.5 rounded-full bg-[#161513] border border-[#2E2A25]">
+                        <div className="inline-flex items-center p-0.5 rounded-full bg-white dark:bg-[#161513] border border-[#DDD6C9] dark:border-[#2E2A25]">
                           {(['WPA3', 'WPA2', 'WPA', 'WEP', 'OPEN'] as WifiSecurityMode[]).map(
                             (m) => (
                               <button
@@ -682,8 +831,8 @@ export function WifiIotTool() {
                                 onClick={() => setProtocol(dev.id, m)}
                                 className={`px-2.5 py-1 rounded-full text-[11px] font-mono cursor-pointer ${
                                   dev.wifiProtocol === m
-                                    ? 'bg-[#F2EFE9] text-[#0E0D0C] font-semibold'
-                                    : 'text-[#8E877C]'
+                                    ? 'bg-[#1F1D1A] text-white dark:bg-[#F2EFE9] dark:text-[#0E0D0C] font-semibold'
+                                    : 'text-[#5C554D] dark:text-[#A39B8F]'
                                 }`}
                               >
                                 {m}
@@ -693,7 +842,7 @@ export function WifiIotTool() {
                         </div>
                       </div>
 
-                      {/* Tactile IoT Security Check Switches */}
+                      {/* Manual IoT Checklist Switches */}
                       <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                         {[
                           { key: 'defaultPasswordChanged' as const, label: 'Mdp usine changé' },
@@ -712,8 +861,8 @@ export function WifiIotTool() {
                               aria-pressed={ok}
                               className={`px-3 py-2 rounded-xl border text-xs flex items-center justify-between gap-2 transition-colors cursor-pointer ${
                                 ok
-                                  ? 'bg-[#38C693]/12 border-[#38C693]/35 text-[#38C693]'
-                                  : 'bg-[#161513] border-[#2E2A25] text-[#9B9488]'
+                                  ? 'bg-[#1F5E43]/12 border-[#1F5E43]/35 text-[#1F5E43] dark:bg-[#38C693]/12 dark:border-[#38C693]/35 dark:text-[#38C693]'
+                                  : 'bg-white dark:bg-[#161513] border-[#DDD6C9] dark:border-[#2E2A25] text-[#5C554D] dark:text-[#A39B8F]'
                               }`}
                             >
                               <span className="truncate">{chk.label}</span>
@@ -721,7 +870,7 @@ export function WifiIotTool() {
                                 <ShieldCheck className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                               ) : (
                                 <ShieldAlert
-                                  className="w-3.5 h-3.5 shrink-0 text-[#E05A47]"
+                                  className="w-3.5 h-3.5 shrink-0 text-[#B83824] dark:text-[#E57A61]"
                                   aria-hidden="true"
                                 />
                               )}
@@ -730,29 +879,31 @@ export function WifiIotTool() {
                         })}
                       </div>
 
-                      {/* Detected IoT Vulnerabilities & Fixes */}
+                      {/* Detected Checklist Items */}
                       {audit.vulnerabilities.length > 0 && (
                         <div className="space-y-2">
-                          <p className="text-[10px] font-mono uppercase text-[#8E877C]">
-                            Failles détectées &amp; correctifs
+                          <p className="text-[10px] font-mono uppercase text-[#5C554D] dark:text-[#A39B8F]">
+                            Points à vérifier manuellement sur l’appareil / la box
                           </p>
                           {audit.vulnerabilities.map((v) => (
                             <div
                               key={v.code}
-                              className="p-3 rounded-xl bg-[#161513] border border-[#26231F] space-y-0.5"
+                              className="p-3 rounded-xl bg-white dark:bg-[#161513] border border-[#E7E1D6] dark:border-[#26231F] space-y-0.5"
                             >
                               <p
                                 className={`text-xs font-semibold ${
                                   v.severity === 'critical'
-                                    ? 'text-[#E05A47]'
+                                    ? 'text-[#B83824] dark:text-[#E57A61]'
                                     : v.severity === 'high'
-                                      ? 'text-[#E8A849]'
-                                      : 'text-[#CFC8BC]'
+                                      ? 'text-[#8F5A0C] dark:text-[#E8A849]'
+                                      : 'text-[#1F1D1A] dark:text-[#CFC8BC]'
                                 }`}
                               >
                                 {v.title}
                               </p>
-                              <p className="text-[11px] text-[#9B9488]">{v.fix}</p>
+                              <p className="text-[11px] text-[#5C554D] dark:text-[#A39B8F]">
+                                {v.fix}
+                              </p>
                             </div>
                           ))}
                         </div>
