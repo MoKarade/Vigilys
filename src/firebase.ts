@@ -197,6 +197,28 @@ export async function revokeGoogleAccessToken(): Promise<{
 }
 
 /**
+ * Unified 1-click Google sign-in: authenticates Firebase Auth AND grants Google Workspace
+ * access (Gmail / Drive / Calendar / Contacts / Tasks) in a single popup.
+ */
+export async function signInWithGoogleAllInOne(): Promise<{
+  user: User;
+  accessToken: string | null;
+}> {
+  if (!auth) {
+    throw new Error('Firebase Auth non configuré (mode local actif).');
+  }
+  isSigningIn = true;
+  try {
+    const result = await signInWithPopup(auth, googleWorkspaceProvider);
+    const credential = GoogleAuthProvider.credentialFromResult(result);
+    cachedGoogleAccessToken = credential?.accessToken ?? null;
+    return { user: result.user, accessToken: cachedGoogleAccessToken };
+  } finally {
+    isSigningIn = false;
+  }
+}
+
+/**
  * Default Google sign-in: basic identity (profile + email) with zero Workspace scopes.
  */
 export async function signInWithGoogleBasic(): Promise<{ user: User }> {

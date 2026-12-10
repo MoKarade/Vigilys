@@ -39,7 +39,7 @@ import {
   isFirebaseConfigured,
   OperationType,
   requestGoogleWorkspaceAccess as requestGoogleWorkspaceAccessPopup,
-  signInWithGoogleBasic,
+  signInWithGoogleAllInOne,
 } from '../firebase';
 import type {
   BrokerRequest,
@@ -903,7 +903,7 @@ export function AuthWorkspaceProvider({ children }: { children: React.ReactNode 
     [isCloudConnected, pushToast, setAlerts, user]
   );
 
-  // Default Google sign-in: basic profile + email only (ZERO Workspace scopes)
+  // Unified 1-click Google sign-in: Firebase Auth + Workspace + IA + Cloud Sync
   const signInWithGoogle = useCallback(async () => {
     if (radioSilence.active) {
       pushToast({
@@ -920,8 +920,9 @@ export function AuthWorkspaceProvider({ children }: { children: React.ReactNode 
       return;
     }
     try {
-      const { user: signedUser } = await signInWithGoogleBasic();
+      const { user: signedUser, accessToken } = await signInWithGoogleAllInOne();
       const cleanEmail = sanitizePlainText(signedUser.email || '', 160).toLowerCase();
+      setRevokedGoogleScopes([]);
       setProfile((prev) => ({
         ...prev,
         displayName: signedUser.displayName || prev.displayName,
@@ -930,47 +931,58 @@ export function AuthWorkspaceProvider({ children }: { children: React.ReactNode 
           ? deduplicateIdentifiers([cleanEmail, ...prev.monitoredIdentifiers]).slice(0, 20)
           : prev.monitoredIdentifiers,
       }));
-      pushToast({ title: 'Compte Google connecté', severity: 'success' });
-    } catch {
-      pushToast({ title: 'Connexion annulée', severity: 'warning' });
-    }
-  }, [pushToast, radioSilence.active]);
-
-  // Explicit incremental opt-in for Google Workspace scopes (Drive / Gmail)
-  const requestGoogleWorkspaceAccess = useCallback(async () => {
-    if (radioSilence.active) {
-      pushToast({
-        title: 'Silence Radio actif · quittez le mode avant de vous connecter',
-        severity: 'warning',
-      });
-      return false;
-    }
-    if (!isFirebaseConfigured) {
-      pushToast({
-        title: 'Firebase non configuré · connexion Google Workspace indisponible',
-        severity: 'warning',
-      });
-      return false;
-    }
-    try {
-      const { user: signedUser, accessToken } = await requestGoogleWorkspaceAccessPopup();
-      setRevokedGoogleScopes([]);
-      setProfile((prev) => ({
-        ...prev,
-        displayName: signedUser.displayName || prev.displayName,
-        email: signedUser.email || prev.email,
-      }));
+      await refreshServerCapabilities();
       if (accessToken) {
-        await runGoogleWorkspaceAudit(accessToken, signedUser.email || profile.email);
-        return true;
+        await runGoogleWorkspaceAudit(accessToken, cleanEmail || profile.email);
+      } else {
+        pushToast({ title: 'Compte Google connecté', severity: 'success' });
       }
-      pushToast({ title: 'Jeton Google Workspace non accordé', severity: 'warning' });
-      return false;
-    } catch {
-      pushToast({ title: 'Autorisation Google Workspace annulée', severity: 'warning' });
-      return false;
+    } catch (err) {
+      const code =
+        err && typeof err === 'object' && 'code' in err
+          ? String((err as { code?: unknown }).code || '')
+          : '';
+      if (code === 'auth/operation-not-allowed') {
+        pushToast({
+          title: 'Activez la connexion Google dans Firebase Console (Authentication > Sign-in method).',
+          severity: 'warning',
+        });
+      } else if (code === 'auth/unauthorized-domain') {
+        pushToast({
+          title: 'Domaine non autorisé dans Firebase Auth.',
+          severity: 'warning',
+        });
+      } else if (code === 'auth/popup-blocked') {
+        pushToast({
+          title: 'Fenêtre de connexion bloquée par le navigateur : autorisez les pop-ups.',
+          severity: 'warning',
+        });
+      } else if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        pushToast({ title: 'Connexion annulée.', severity: 'info' });
+      } else {
+        pushToast({
+          title: code
+            ? `Erreur de connexion Google (${code}).`
+            : 'Impossible d’ouvrir la connexion Google.',
+          severity: 'warning',
+        });
+      }
     }
-  }, [profile.email, pushToast, radioSilence.active, runGoogleWorkspaceAudit, setRevokedGoogleScopes]);
+  }, [
+    profile.email,
+    pushToast,
+    radioSilence.active,
+    refreshServerCapabilities,
+    runGoogleWorkspaceAudit,
+    setRevokedGoogleScopes,
+  ]);
+
+  // Unified Workspace refresh/reconnect delegates cleanly to the single Google flow
+  const requestGoogleWorkspaceAccess = useCallback(async () => {
+    if (getGoogleAccessToken()) return true;
+    await signInWithGoogle();
+    return Boolean(getGoogleAccessToken());
+  }, [signInWithGoogle]);
 
   const syncGoogleWorkspaceServices = useCallback(async () => {
     if (radioSilence.active) {

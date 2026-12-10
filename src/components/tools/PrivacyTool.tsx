@@ -320,11 +320,10 @@ export function PrivacyTool({ onSelectTool }: PrivacyToolProps) {
   const handleConfirmSendGdpr = async () => {
     if (pendingGdprConfirm.length === 0) return;
     if (!googleWorkspaceConnected) {
-      if (isCloudConnected) {
-        await requestGoogleWorkspaceAccess();
-      } else {
-        await signInWithGoogle();
-      }
+      pushToast({
+        title: 'Connectez votre compte Google via le bouton en haut à droite pour envoyer via Gmail.',
+        severity: 'info',
+      });
       return;
     }
     const batch = pendingGdprConfirm.map(({ brokerId, dpoEmail, stage }) => ({
@@ -991,6 +990,12 @@ export function PrivacyTool({ onSelectTool }: PrivacyToolProps) {
           ))}
         </div>
 
+        {!googleWorkspaceConnected && (
+          <p className="text-xs text-[var(--text-muted)]">
+            Connectez votre compte Google via le bouton en haut à droite pour envoyer via Gmail (ou utilisez Copier / Ouvrir mail).
+          </p>
+        )}
+
         <div className="flex flex-wrap items-center justify-end gap-2.5 pt-2 border-t border-[var(--border-subtle)]">
           <button
             type="button"
@@ -1001,7 +1006,7 @@ export function PrivacyTool({ onSelectTool }: PrivacyToolProps) {
           </button>
           <button
             type="button"
-            disabled={gdprSending}
+            disabled={gdprSending || !googleWorkspaceConnected}
             onClick={() => void handleConfirmSendGdpr()}
             className="inline-flex items-center gap-2 px-5 py-2 rounded-full text-xs font-semibold bg-[var(--accent)] text-[var(--accent-contrast)] hover:bg-[var(--accent-hover)] cursor-pointer disabled:opacity-50"
           >
@@ -1010,13 +1015,7 @@ export function PrivacyTool({ onSelectTool }: PrivacyToolProps) {
             ) : (
               <Send className="w-3.5 h-3.5" aria-hidden="true" />
             )}
-            <span>
-              {googleWorkspaceConnected
-                ? `Envoyer via Gmail (${pendingGdprConfirm.length})`
-                : isCloudConnected
-                  ? 'Autoriser Gmail'
-                  : 'Connecter Google & Gmail'}
-            </span>
+            <span>{`Envoyer via Gmail (${pendingGdprConfirm.length})`}</span>
           </button>
         </div>
       </ModalDialog>

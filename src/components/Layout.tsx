@@ -53,6 +53,7 @@ export function Layout({
     toggleTheme,
     isCloudConnected,
     syncingCloud,
+    auditingGoogleServices,
     toasts,
     dismissToast,
     signInWithGoogle,
@@ -216,8 +217,8 @@ export function Layout({
             ) : (
               <GoogleSignInButton
                 onClick={() => void signInWithGoogle()}
-                disabled={syncingCloud}
-                label="Google"
+                disabled={syncingCloud || auditingGoogleServices}
+                label="Connecter Google"
                 compact
               />
             )}

@@ -43,7 +43,6 @@ import {
 } from '../../utils/passwordImport';
 import { findPlatformEntry, getOfficialPlatformSecurityUrl } from '../../utils/platformDirectory';
 import { AccountIdentityMesh } from '../AccountIdentityMesh';
-import { GoogleSignInButton } from '../GoogleSignInButton';
 import { VisualRing } from '../VisualRing';
 
 interface ConnectViewProps {
@@ -381,7 +380,7 @@ export function ConnectView({ onNavigate }: ConnectViewProps) {
             </button>
           )}
 
-          {googleWorkspaceConnected ? (
+          {googleWorkspaceConnected && (
             <button
               type="button"
               onClick={() => void syncGoogleWorkspaceServices()}
@@ -394,14 +393,6 @@ export function ConnectView({ onNavigate }: ConnectViewProps) {
               />
               <span>Synchroniser Google</span>
             </button>
-          ) : (
-            <GoogleSignInButton
-              onClick={() =>
-                void (isCloudConnected ? requestGoogleWorkspaceAccess() : signInWithGoogle())
-              }
-              disabled={auditingGoogleServices}
-              label={isCloudConnected ? 'Activer audit Google' : 'Connecter Google'}
-            />
           )}
 
           <button

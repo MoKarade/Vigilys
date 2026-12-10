@@ -18,7 +18,6 @@ import { computeNextPriorityAction } from '../../utils/crisisPlaybooks';
 import { formatRelativeNextScanFr } from '../../utils/monitoring';
 import { filterRealScoreHistory } from '../../utils/security';
 import { CrisisResponseModal } from '../CrisisResponseModal';
-import { GoogleSignInButton } from '../GoogleSignInButton';
 import { ProactiveIpDnsWidget } from '../ProactiveIpDnsWidget';
 import { getScoreTextClass, VisualRing } from '../VisualRing';
 
@@ -52,7 +51,6 @@ export function DashboardView({ onNavigate, onOpenTutorial }: DashboardViewProps
     scoreHistory,
     services,
     vaultItems,
-    auditingGoogleServices,
     isScanning,
     scanProgress,
     driveBackupDue,
@@ -61,7 +59,6 @@ export function DashboardView({ onNavigate, onOpenTutorial }: DashboardViewProps
     managedDevices,
     pinEnabled,
     radioSilence,
-    signInWithGoogle,
     runRealVerificationScan,
     monitoringSettings,
   } = useSecurity();
@@ -312,12 +309,6 @@ export function DashboardView({ onNavigate, onOpenTutorial }: DashboardViewProps
                 )}
                 <span>{isScanning ? 'Vérification…' : 'Lancer une vérification'}</span>
               </button>
-
-              <GoogleSignInButton
-                onClick={() => void signInWithGoogle()}
-                disabled={auditingGoogleServices}
-                label={auditingGoogleServices ? 'Connexion…' : 'Connecter Google'}
-              />
 
               {onOpenTutorial && (
                 <button

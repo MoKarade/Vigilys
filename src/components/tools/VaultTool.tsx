@@ -258,12 +258,10 @@ export function VaultTool() {
 
   const handleConfirmDriveUpload = async () => {
     if (!googleWorkspaceConnected) {
-      setConfirmDriveModalOpen(false);
-      if (isCloudConnected) {
-        await requestGoogleWorkspaceAccess();
-      } else {
-        await signInWithGoogle();
-      }
+      pushToast({
+        title: 'Connectez votre compte Google via le bouton en haut à droite pour envoyer vers Drive.',
+        severity: 'info',
+      });
       return;
     }
     const res = await runEncryptedDriveBackup(backupKey.trim());
@@ -1153,6 +1151,12 @@ export function VaultTool() {
           </div>
         </div>
 
+        {!googleWorkspaceConnected && (
+          <p className="text-xs text-[var(--text-muted)]">
+            Connectez votre compte Google via le bouton en haut à droite pour envoyer vers Drive (ou utilisez l’export local ci-dessus).
+          </p>
+        )}
+
         <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-[var(--border-subtle)]">
           <button
             type="button"
@@ -1163,7 +1167,7 @@ export function VaultTool() {
           </button>
           <button
             type="button"
-            disabled={driveBackupBusy}
+            disabled={driveBackupBusy || !googleWorkspaceConnected}
             onClick={() => void handleConfirmDriveUpload()}
             className="inline-flex items-center gap-2 px-5 py-2 rounded-full text-xs font-semibold bg-[var(--accent)] text-[var(--accent-contrast)] hover:bg-[var(--accent-hover)] cursor-pointer disabled:opacity-50"
           >
@@ -1172,11 +1176,7 @@ export function VaultTool() {
             ) : (
               <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
             )}
-            <span>
-              {googleWorkspaceConnected
-                ? 'Chiffrer et envoyer sur Drive'
-                : 'Autoriser Google Drive'}
-            </span>
+            <span>Chiffrer et envoyer sur Drive</span>
           </button>
         </div>
       </ModalDialog>

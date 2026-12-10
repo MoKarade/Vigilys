@@ -114,12 +114,9 @@ export function ControlCenterView({ onNavigate }: ControlCenterViewProps) {
   const {
     profile,
     services,
-    isCloudConnected,
     googleServices,
     googleWorkspaceConnected,
-    auditingGoogleServices,
-    signInWithGoogle,
-    requestGoogleWorkspaceAccess,
+    pushToast,
     monitoringSettings,
     updateMonitoringSettings,
     updateExtensionConfig,
@@ -418,12 +415,12 @@ export function ControlCenterView({ onNavigate }: ControlCenterViewProps) {
             <div className="flex flex-wrap items-center justify-between gap-4">
               <div>
                 <h2 className="font-display text-lg font-medium text-[var(--text-primary)]">
-                  Google Workspace (optionnel)
+                  Google Workspace
                 </h2>
                 <p className="text-xs text-[var(--text-muted)] mt-0.5">
                   {googleWorkspaceConnected
-                    ? 'Accès en lecture seule actif pour Gmail/Drive. Vous pouvez révoquer le jeton local à tout moment.'
-                    : 'Autorisez Google Workspace (Gmail & Drive) uniquement si vous souhaitez vérifier vos reçus de sécurité et sauvegarder sur Drive.'}
+                    ? 'Accès actif pour Gmail/Drive/Calendrier. Vous pouvez révoquer le jeton local à tout moment.'
+                    : 'Connecté automatiquement lors de votre connexion Google (en haut à droite).'}
                 </p>
               </div>
               <div className="flex items-center gap-4 text-xs">
@@ -436,20 +433,9 @@ export function ControlCenterView({ onNavigate }: ControlCenterViewProps) {
                     Révoquer jeton
                   </button>
                 ) : (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      void (isCloudConnected ? requestGoogleWorkspaceAccess() : signInWithGoogle())
-                    }
-                    disabled={auditingGoogleServices}
-                    className="px-4 py-1.5 rounded-full font-semibold bg-[var(--accent)] text-[var(--accent-contrast)] hover:bg-[var(--accent-hover)] transition-colors cursor-pointer disabled:opacity-50"
-                  >
-                    {auditingGoogleServices
-                      ? 'Connexion…'
-                      : isCloudConnected
-                        ? 'Autoriser Gmail & Drive'
-                        : 'Connecter Google'}
-                  </button>
+                  <span className="text-[var(--text-muted)]">
+                    Connectez votre compte via le bouton en haut à droite.
+                  </span>
                 )}
                 <a
                   href="https://myaccount.google.com/permissions"
@@ -793,14 +779,15 @@ export function ControlCenterView({ onNavigate }: ControlCenterViewProps) {
                             type="button"
                             onClick={() => {
                               if (!googleWorkspaceConnected) {
-                                void (isCloudConnected
-                                  ? requestGoogleWorkspaceAccess()
-                                  : signInWithGoogle());
+                                pushToast({
+                                  title: 'Connectez Google via le bouton en haut à droite pour vérifier Gmail.',
+                                  severity: 'info',
+                                });
                               } else {
                                 void verifyAccountSecurityViaGmail(app.appName);
                               }
                             }}
-                            disabled={isVerifying}
+                            disabled={isVerifying || !googleWorkspaceConnected}
                             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-medium border border-[var(--border-strong)] text-[var(--text-secondary)] hover:border-[var(--accent)] hover:text-[var(--accent)] transition-colors cursor-pointer disabled:opacity-50"
                           >
                             {isVerifying ? (
@@ -809,7 +796,7 @@ export function ControlCenterView({ onNavigate }: ControlCenterViewProps) {
                               <Mail className="w-3 h-3" aria-hidden="true" />
                             )}
                             <span>
-                              {googleWorkspaceConnected ? 'Prouver via Gmail' : 'Activer preuve Gmail'}
+                              {googleWorkspaceConnected ? 'Prouver via Gmail' : 'Gmail non connecté'}
                             </span>
                           </button>
 
