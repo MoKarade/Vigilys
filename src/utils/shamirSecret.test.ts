@@ -80,14 +80,16 @@ test('Shamir GF(256) supports threshold >= 10, legacy VG-S<k><n> shares, and zer
 
   // Verify uniform coefficient sampling allows a_{k-1} = 0 without breaking reconstruction
   const origGetRandomValues = globalThis.crypto.getRandomValues.bind(globalThis.crypto);
-  (globalThis.crypto as { getRandomValues: <T extends ArrayBufferView>(arr: T) => T }).getRandomValues = (arr) => {
+  (globalThis.crypto as { getRandomValues: typeof origGetRandomValues }).getRandomValues = ((
+    arr: ArrayBufferView
+  ) => {
     new Uint8Array(arr.buffer, arr.byteOffset, arr.byteLength).fill(0);
     return arr;
-  };
+  }) as typeof origGetRandomValues;
   try {
     const zeroCoeffShares = splitSecretShamir('ZeroPolyTest', 3, 2);
     assert.equal(reconstructSecretShamir([zeroCoeffShares[0].code, zeroCoeffShares[2].code]), 'ZeroPolyTest');
   } finally {
-    (globalThis.crypto as { getRandomValues: <T extends ArrayBufferView>(arr: T) => T }).getRandomValues = origGetRandomValues;
+    (globalThis.crypto as { getRandomValues: typeof origGetRandomValues }).getRandomValues = origGetRandomValues;
   }
 });
