@@ -4,6 +4,7 @@ import type dnsTypes from 'node:dns';
 import dns from 'node:dns/promises';
 import fs from 'node:fs';
 import https from 'node:https';
+import { createRequire } from 'node:module';
 import type net from 'node:net';
 import type tls from 'node:tls';
 import express from 'express';
@@ -14,7 +15,10 @@ import { applicationDefault, getApps, initializeApp } from 'firebase-admin/app';
 import { getAuth as getAdminAuthClient } from 'firebase-admin/auth';
 import { FieldValue, getFirestore as getAdminFirestore } from 'firebase-admin/firestore';
 import { createRemoteJWKSet, jwtVerify } from 'jose';
-import webpush from 'web-push';
+import type webpushType from 'web-push';
+
+const require = createRequire(import.meta.url);
+const webpush = require('web-push') as typeof webpushType;
 import {
   extractDarkWebJsonFromOutput,
   PHISHING_VECTOR_LABELS_FR,
