@@ -32,6 +32,46 @@ interface ProactiveIpDnsWidgetProps {
 
 const PROACTIVE_POLL_INTERVAL_MS = 45_000;
 
+function useThemeAndMotion() {
+  const [state, setState] = useState(() => ({
+    isDark:
+      typeof document !== 'undefined'
+        ? document.documentElement.classList.contains('dark')
+        : true,
+    reducedMotion:
+      typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+        ? window.matchMedia('(prefers-reduced-motion: reduce)').matches
+        : false,
+  }));
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const root = document.documentElement;
+    const mq =
+      typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+        ? window.matchMedia('(prefers-reduced-motion: reduce)')
+        : null;
+
+    const update = () => {
+      setState({
+        isDark: root.classList.contains('dark'),
+        reducedMotion: mq ? mq.matches : false,
+      });
+    };
+
+    const observer =
+      typeof MutationObserver !== 'undefined' ? new MutationObserver(update) : null;
+    observer?.observe(root, { attributes: true, attributeFilter: ['class'] });
+    mq?.addEventListener('change', update);
+    return () => {
+      observer?.disconnect();
+      mq?.removeEventListener('change', update);
+    };
+  }, []);
+
+  return state;
+}
+
 export function ProactiveIpDnsWidget({
   onOpenNetwork,
   onStatusSync,
@@ -39,16 +79,27 @@ export function ProactiveIpDnsWidget({
   const [snapshot, setSnapshot] = useState<ProactiveIpDnsSnapshot | null>(null);
   const [checking, setChecking] = useState<boolean>(false);
   const [probeError, setProbeError] = useState<string | null>(null);
+  const { isDark, reducedMotion } = useThemeAndMotion();
 
   const baselineRef = useRef<IpDnsBaseline | null>(loadIpDnsBaseline());
   const historyRef = useRef<IpDnsCheckPoint[]>([]);
   const inFlightRef = useRef<boolean>(false);
+  const mountedRef = useRef<boolean>(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const runProactiveCheck = useCallback(async () => {
     if (inFlightRef.current) return;
     inFlightRef.current = true;
-    setChecking(true);
-    setProbeError(null);
+    if (mountedRef.current) {
+      setChecking(true);
+      setProbeError(null);
+    }
     try {
       const [serverRes, webrtc, clientDoh] = await Promise.all([
         safeApiFetchJson<ServerAnonymityProbe>('/api/network/anonymity-check', {
@@ -58,6 +109,8 @@ export function ProactiveIpDnsWidget({
         runWebRtcLeakProbe(),
         runClientDohProbe(),
       ]);
+
+      if (!mountedRef.current) return;
 
       if (!serverRes.ok || !serverRes.data) {
         setProbeError('Sonde réseau indisponible');
@@ -79,10 +132,14 @@ export function ProactiveIpDnsWidget({
       setSnapshot(next);
       onStatusSync?.(next.riskLevel, true);
     } catch {
-      setProbeError('Sonde réseau indisponible');
+      if (mountedRef.current) {
+        setProbeError('Sonde réseau indisponible');
+      }
     } finally {
-      setChecking(false);
       inFlightRef.current = false;
+      if (mountedRef.current) {
+        setChecking(false);
+      }
     }
   }, [onStatusSync]);
 
@@ -108,36 +165,52 @@ export function ProactiveIpDnsWidget({
   };
 
   const riskLevel = snapshot?.riskLevel ?? 'safe';
+  const safeAccent = isDark ? '#38C693' : '#1F5E43';
+  const watchAccent = isDark ? '#E8A849' : '#8F5A0C';
+  const alertAccent = isDark ? '#E57A61' : '#B83824';
+  const mutedColor = isDark ? '#A39B8F' : '#5C554D';
+  const nodeFill = isDark ? '#0E0D0C' : '#FFFFFF';
+  const textFill = isDark ? '#F2EFE9' : '#1F1D1A';
+  const trackStroke = isDark ? '#1E1C19' : '#E7E1D6';
+
   const accentColor =
-    riskLevel === 'alert' ? '#E05A47' : riskLevel === 'watch' ? '#E8A849' : '#38C693';
+    riskLevel === 'alert' ? alertAccent : riskLevel === 'watch' ? watchAccent : safeAccent;
 
   const dnsNodeColor =
     !snapshot
-      ? '#524C44'
+      ? mutedColor
       : snapshot.dnsStatus === 'leak'
-        ? '#E05A47'
+        ? alertAccent
         : snapshot.dnsStatus === 'partial' || snapshot.gatewayChanged
-          ? '#E8A849'
-          : '#38C693';
+          ? watchAccent
+          : safeAccent;
 
   const ipNodeColor =
     !snapshot
-      ? '#524C44'
+      ? mutedColor
       : snapshot.ipChanged || snapshot.webrtcStatus === 'public_leak'
-        ? '#E05A47'
+        ? alertAccent
         : snapshot.webrtcStatus === 'local_leak'
-          ? '#E8A849'
-          : '#38C693';
+          ? watchAccent
+          : safeAccent;
+
+  const dashClass = reducedMotion
+    ? ''
+    : checking
+      ? 'vigilys-flow-dash-active'
+      : snapshot
+        ? 'vigilys-flow-dash'
+        : '';
 
   return (
     <section
-      aria-label="Surveillance proactive IP et passerelle DNS"
+      aria-label="Surveillance proactive IP et passerelle DoH"
       data-testid="proactive-ip-dns-widget"
       className={`py-6 sm:py-7 space-y-5 transition-colors ${
         riskLevel === 'alert'
-          ? 'bg-gradient-to-r from-[#E05A47]/[0.07] via-transparent to-transparent'
+          ? 'bg-gradient-to-r from-[#B83824]/[0.06] dark:from-[#E05A47]/[0.07] via-transparent to-transparent'
           : riskLevel === 'watch'
-            ? 'bg-gradient-to-r from-[#E8A849]/[0.06] via-transparent to-transparent'
+            ? 'bg-gradient-to-r from-[#8F5A0C]/[0.05] dark:from-[#E8A849]/[0.06] via-transparent to-transparent'
             : ''
       }`}
     >
@@ -146,11 +219,11 @@ export function ProactiveIpDnsWidget({
         <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 min-w-0">
           <span
             aria-hidden="true"
-            className="w-2 h-2 rounded-full shrink-0 vigilys-live-beacon"
-            style={{ backgroundColor: checking && !snapshot ? '#8E877C' : accentColor }}
+            className={`w-2 h-2 rounded-full shrink-0 ${reducedMotion ? '' : 'vigilys-live-beacon'}`}
+            style={{ backgroundColor: checking && !snapshot ? mutedColor : accentColor }}
           />
-          <h2 className="font-display text-base sm:text-lg font-medium text-[#F2EFE9]">
-            Veille IP &amp; passerelle DNS
+          <h2 className="font-display text-base sm:text-lg font-medium text-[#1F1D1A] dark:text-[#F2EFE9]">
+            Veille IP &amp; joignabilité DoH
           </h2>
           {snapshot && (
             <span
@@ -168,7 +241,7 @@ export function ProactiveIpDnsWidget({
             <button
               type="button"
               onClick={handleAcceptBaseline}
-              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-semibold bg-[#38C693] text-[#0E0D0C] hover:bg-[#49D3A2] cursor-pointer whitespace-nowrap mr-1"
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-semibold bg-[#1F5E43] text-white hover:bg-[#174A34] dark:bg-[#38C693] dark:text-[#0E0D0C] dark:hover:bg-[#49D3A2] cursor-pointer whitespace-nowrap mr-1"
             >
               <Check className="w-3.5 h-3.5" aria-hidden="true" />
               <span>Valider cette IP</span>
@@ -180,12 +253,17 @@ export function ProactiveIpDnsWidget({
             data-testid="proactive-watch-refresh-btn"
             onClick={() => void runProactiveCheck()}
             disabled={checking}
-            aria-label="Vérifier IP et DNS maintenant"
+            aria-label="Vérifier IP et DoH maintenant"
             title="Vérifier maintenant"
-            className="w-8 h-8 rounded-full inline-flex items-center justify-center text-[#9B9488] hover:text-[#F2EFE9] hover:bg-[#191815] transition-colors cursor-pointer disabled:opacity-45"
+            className="w-8 h-8 rounded-full inline-flex items-center justify-center text-[#5C554D] hover:text-[#1F1D1A] hover:bg-[#EFE9DF] dark:text-[#A39B8F] dark:hover:text-[#F2EFE9] dark:hover:bg-[#191815] transition-colors cursor-pointer disabled:opacity-45"
           >
             {checking ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin text-[#38C693]" aria-hidden="true" />
+              <Loader2
+                className={`w-3.5 h-3.5 text-[#1F5E43] dark:text-[#38C693] ${
+                  reducedMotion ? '' : 'animate-spin'
+                }`}
+                aria-hidden="true"
+              />
             ) : (
               <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
             )}
@@ -194,27 +272,26 @@ export function ProactiveIpDnsWidget({
           <button
             type="button"
             onClick={onOpenNetwork}
-            aria-label="Ouvrir Tunnel et Relais"
-            title="Ouvrir Tunnel & Relais"
-            className="w-8 h-8 rounded-full inline-flex items-center justify-center text-[#9B9488] hover:text-[#38C693] hover:bg-[#191815] transition-colors cursor-pointer"
+            aria-label="Ouvrir Réseau et IP"
+            title="Ouvrir Réseau & IP"
+            className="w-8 h-8 rounded-full inline-flex items-center justify-center text-[#5C554D] hover:text-[#1F5E43] hover:bg-[#EFE9DF] dark:text-[#A39B8F] dark:hover:text-[#38C693] dark:hover:bg-[#191815] transition-colors cursor-pointer"
           >
             <ArrowUpRight className="w-4 h-4" aria-hidden="true" />
           </button>
         </div>
       </div>
 
-      {/* Open Borderless Live Vector Stream: Appareil ── Passerelle DNS ── IP Sortie */}
+      {/* Open Borderless Live Vector Stream */}
       <div className="py-1">
         <svg
           viewBox="0 0 720 64"
           className="w-full h-auto block"
           role="img"
-          aria-label="Schéma temps réel du trajet réseau entre votre appareil, la passerelle DNS et votre adresse IP"
+          aria-label="Schéma temps réel entre votre appareil, la joignabilité DoH et votre adresse IP de sortie"
         >
-          {/* Ambient Horizontal Track */}
-          <line x1="28" y1="26" x2="692" y2="26" stroke="#1E1C19" strokeWidth="1.5" />
+          <line x1="28" y1="26" x2="692" y2="26" stroke={trackStroke} strokeWidth="1.5" />
 
-          {/* Stream 1: Device -> DNS Gateway + traveling signal bead */}
+          {/* Stream 1: Device -> DoH Reachability */}
           <line
             x1="44"
             y1="26"
@@ -223,10 +300,10 @@ export function ProactiveIpDnsWidget({
             stroke={dnsNodeColor}
             strokeWidth="2"
             strokeDasharray={snapshot?.dnsStatus === 'leak' ? '4 5' : '6 6'}
-            className={checking ? 'vigilys-flow-dash-active' : snapshot ? 'vigilys-flow-dash' : ''}
+            className={dashClass}
             opacity="0.82"
           />
-          {snapshot && (
+          {snapshot && !reducedMotion && (
             <g transform="translate(46, 26)">
               <circle cx="0" cy="0" r="3" fill={dnsNodeColor} className="vigilys-packet-x" />
             </g>
@@ -240,13 +317,13 @@ export function ProactiveIpDnsWidget({
             fontFamily="JetBrains Mono, monospace"
           >
             {snapshot?.dnsStatus === 'leak'
-              ? 'DNS en clair'
+              ? 'DoH bloqué'
               : snapshot?.dnsStatus === 'partial'
                 ? 'DoH partiel'
-                : 'DoH + DNSSEC'}
+                : 'DoH joignable · DNSSEC'}
           </text>
 
-          {/* Stream 2: DNS Gateway -> Exit IP + traveling signal bead */}
+          {/* Stream 2: DoH -> Exit IP */}
           <line
             x1="378"
             y1="26"
@@ -255,10 +332,10 @@ export function ProactiveIpDnsWidget({
             stroke={ipNodeColor}
             strokeWidth="2"
             strokeDasharray={snapshot?.ipChanged ? '4 5' : '6 6'}
-            className={checking ? 'vigilys-flow-dash-active' : snapshot ? 'vigilys-flow-dash' : ''}
+            className={dashClass}
             opacity="0.82"
           />
-          {snapshot && (
+          {snapshot && !reducedMotion && (
             <g transform="translate(380, 26)">
               <circle cx="0" cy="0" r="3" fill={ipNodeColor} className="vigilys-packet-x-delay" />
             </g>
@@ -278,33 +355,33 @@ export function ProactiveIpDnsWidget({
                 : 'Trajet stable'}
           </text>
 
-          {/* Node 1: Appareil (Clickable Open Orbital Ring) */}
+          {/* Node 1: Appareil */}
           <g className="cursor-pointer" onClick={() => void runProactiveCheck()}>
-            {checking && (
+            {checking && !reducedMotion && (
               <circle
                 cx="28"
                 cy="26"
                 r="14"
                 fill="none"
-                stroke="#38C693"
+                stroke={safeAccent}
                 strokeWidth="1.2"
                 className="vigilys-node-ripple"
                 style={{ transformOrigin: '28px 26px' }}
               />
             )}
-            <circle cx="28" cy="26" r="11" fill="#0E0D0C" stroke="#38C693" strokeOpacity="0.5" strokeWidth="1.5" />
-            <circle cx="28" cy="26" r="4" fill="#38C693" />
-            <text x="17" y="54" fill="#F2EFE9" fontSize="11" fontWeight="600" fontFamily="Manrope, sans-serif">
+            <circle cx="28" cy="26" r="11" fill={nodeFill} stroke={safeAccent} strokeOpacity="0.6" strokeWidth="1.5" />
+            <circle cx="28" cy="26" r="4" fill={safeAccent} />
+            <text x="17" y="54" fill={textFill} fontSize="11" fontWeight="600" fontFamily="Manrope, sans-serif">
               Appareil
             </text>
-            <text x="70" y="54" fill="#7B756B" fontSize="9.5" fontFamily="JetBrains Mono, monospace">
+            <text x="70" y="54" fill={mutedColor} fontSize="9.5" fontFamily="JetBrains Mono, monospace">
               · {snapshot?.webrtcStatus === 'masked' ? 'mDNS OK' : 'WebRTC'}
             </text>
           </g>
 
-          {/* Node 2: Passerelle DNS (Clickable Open Orbital Ring) */}
+          {/* Node 2: Résolveur DoH */}
           <g className="cursor-pointer" onClick={onOpenNetwork}>
-            {(checking || snapshot?.dnsStatus === 'leak') && (
+            {(checking || snapshot?.dnsStatus === 'leak') && !reducedMotion && (
               <circle
                 cx="360"
                 cy="26"
@@ -316,23 +393,23 @@ export function ProactiveIpDnsWidget({
                 style={{ transformOrigin: '360px 26px' }}
               />
             )}
-            <circle cx="360" cy="26" r="11" fill="#0E0D0C" stroke={dnsNodeColor} strokeOpacity="0.6" strokeWidth="1.5" />
+            <circle cx="360" cy="26" r="11" fill={nodeFill} stroke={dnsNodeColor} strokeOpacity="0.6" strokeWidth="1.5" />
             <circle cx="360" cy="26" r="4" fill={dnsNodeColor} />
-            <text x="360" y="54" textAnchor="middle" fill="#F2EFE9" fontSize="11" fontWeight="600" fontFamily="Manrope, sans-serif">
-              Passerelle DNS{' '}
-              <tspan fill="#8E877C" fontSize="9.5" fontWeight="400" fontFamily="JetBrains Mono, monospace">
+            <text x="360" y="54" textAnchor="middle" fill={textFill} fontSize="11" fontWeight="600" fontFamily="Manrope, sans-serif">
+              Sonde DoH{' '}
+              <tspan fill={mutedColor} fontSize="9.5" fontWeight="400" fontFamily="JetBrains Mono, monospace">
                 {snapshot
                   ? snapshot.cloudflareMs !== null
                     ? `· ${snapshot.cloudflareMs} ms`
-                    : '· Actif'
+                    : '· Joignable'
                   : '· Sonde...'}
               </tspan>
             </text>
           </g>
 
-          {/* Node 3: IP Sortie (Clickable Open Orbital Ring) */}
+          {/* Node 3: IP Sortie */}
           <g className="cursor-pointer" onClick={onOpenNetwork}>
-            {(checking || snapshot?.ipChanged || snapshot?.webrtcStatus === 'public_leak') && (
+            {(checking || snapshot?.ipChanged || snapshot?.webrtcStatus === 'public_leak') && !reducedMotion && (
               <circle
                 cx="692"
                 cy="26"
@@ -344,11 +421,11 @@ export function ProactiveIpDnsWidget({
                 style={{ transformOrigin: '692px 26px' }}
               />
             )}
-            <circle cx="692" cy="26" r="11" fill="#0E0D0C" stroke={ipNodeColor} strokeOpacity="0.6" strokeWidth="1.5" />
+            <circle cx="692" cy="26" r="11" fill={nodeFill} stroke={ipNodeColor} strokeOpacity="0.6" strokeWidth="1.5" />
             <circle cx="692" cy="26" r="4" fill={ipNodeColor} />
-            <text x="704" y="54" textAnchor="end" fill="#F2EFE9" fontSize="11" fontWeight="600" fontFamily="Manrope, sans-serif">
+            <text x="704" y="54" textAnchor="end" fill={textFill} fontSize="11" fontWeight="600" fontFamily="Manrope, sans-serif">
               IP Sortie{' '}
-              <tspan fill="#8E877C" fontSize="9.5" fontWeight="400" fontFamily="JetBrains Mono, monospace">
+              <tspan fill={mutedColor} fontSize="9.5" fontWeight="400" fontFamily="JetBrains Mono, monospace">
                 {snapshot ? `· ${snapshot.observedIp.slice(0, 15)}` : ''}
               </tspan>
             </text>
@@ -357,32 +434,32 @@ export function ProactiveIpDnsWidget({
       </div>
 
       {/* Seamless Hairline-Separated 3-Column Telemetry Strip */}
-      <div className="pt-2 sm:pt-4 border-t border-[#1A1815] grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-[#1A1815] text-xs">
+      <div className="pt-2 sm:pt-4 border-t border-[#E7E1D6] dark:border-[#1A1815] grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-[#E7E1D6] dark:divide-[#1A1815] text-xs">
         <div className="py-2.5 sm:py-0 sm:pr-6 min-w-0 flex sm:block items-center justify-between gap-3">
-          <p className="text-[11px] text-[#8E877C]">Adresse IP</p>
+          <p className="text-[11px] text-[#5C554D] dark:text-[#A39B8F]">Adresse IP</p>
           <p
             data-testid="proactive-observed-ip"
-            className="font-mono tabular-nums text-xs sm:text-sm font-semibold text-[#F2EFE9] sm:mt-0.5"
+            className="font-mono tabular-nums text-xs sm:text-sm font-semibold text-[#1F1D1A] dark:text-[#F2EFE9] sm:mt-0.5"
           >
             {snapshot ? snapshot.observedIp : checking ? 'Sonde...' : '—'}
           </p>
         </div>
 
         <div className="py-2.5 sm:py-0 sm:px-6 min-w-0 flex sm:block items-center justify-between gap-3">
-          <p className="text-[11px] text-[#8E877C]">Passerelle DNS</p>
-          <p className="font-mono tabular-nums text-xs sm:text-sm font-semibold text-[#F2EFE9] sm:mt-0.5">
+          <p className="text-[11px] text-[#5C554D] dark:text-[#A39B8F]">Joignabilité DoH</p>
+          <p className="font-mono tabular-nums text-xs sm:text-sm font-semibold text-[#1F1D1A] dark:text-[#F2EFE9] sm:mt-0.5">
             {snapshot
               ? snapshot.dnsStatus === 'protected'
-                ? 'Chiffrée (DoH)'
+                ? 'DoH joignable (CF/Google)'
                 : snapshot.dnsStatus === 'partial'
-                  ? 'Partielle'
-                  : 'Fuite DNS'
+                  ? 'DoH partiel'
+                  : 'DoH injoignable'
               : '—'}
           </p>
         </div>
 
         <div className="py-2.5 sm:py-0 sm:pl-6 min-w-0 flex sm:block items-center justify-between gap-3">
-          <p className="text-[11px] text-[#8E877C]">Historique veille</p>
+          <p className="text-[11px] text-[#5C554D] dark:text-[#A39B8F]">Historique veille</p>
           <div className="flex items-center gap-1.5 sm:mt-1.5">
             {(snapshot?.history ?? []).slice(-6).map((pt) => (
               <span
@@ -392,28 +469,30 @@ export function ProactiveIpDnsWidget({
                 style={{
                   backgroundColor:
                     pt.riskLevel === 'alert'
-                      ? '#E05A47'
+                      ? alertAccent
                       : pt.riskLevel === 'watch'
-                        ? '#E8A849'
-                        : '#38C693',
+                        ? watchAccent
+                        : safeAccent,
                 }}
               />
             ))}
-            <span className="text-[11px] font-mono tabular-nums text-[#7B756B] truncate">
+            <span className="text-[11px] font-mono tabular-nums text-[#5C554D] dark:text-[#A39B8F] truncate">
               {snapshot ? snapshot.timeLabel : probeError || 'Auto 45s'}
             </span>
           </div>
         </div>
       </div>
 
-      {/* Concise Anomaly Ribbon (Only shown if a real IP drift or DNS leak is detected) */}
+      {/* Concise Anomaly Ribbon */}
       {snapshot && snapshot.anomalies.length > 0 && (
-        <div className="pt-3 border-t border-[#221F1B] flex flex-wrap items-center gap-x-5 gap-y-1.5 text-xs">
+        <div className="pt-3 border-t border-[#E7E1D6] dark:border-[#221F1B] flex flex-wrap items-center gap-x-5 gap-y-1.5 text-xs">
           {snapshot.anomalies.slice(0, 2).map((item) => (
             <span
               key={item.id}
               className={`inline-flex items-center gap-1.5 font-medium ${
-                item.severity === 'alert' ? 'text-[#E05A47]' : 'text-[#E8A849]'
+                item.severity === 'alert'
+                  ? 'text-[#B83824] dark:text-[#E57A61]'
+                  : 'text-[#8F5A0C] dark:text-[#E8A849]'
               }`}
             >
               {item.severity === 'alert' ? (
@@ -428,7 +507,7 @@ export function ProactiveIpDnsWidget({
       )}
 
       {probeError && !snapshot && (
-        <p className="text-xs text-[#E8A849] inline-flex items-center gap-1.5">
+        <p className="text-xs text-[#8F5A0C] dark:text-[#E8A849] inline-flex items-center gap-1.5">
           <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
           <span>{probeError}</span>
         </p>

@@ -1,9 +1,7 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  Activity,
   AlertTriangle,
   CheckCircle2,
-  Fingerprint,
   Globe,
   Loader2,
   Lock,
@@ -23,19 +21,24 @@ import {
   type ServerAnonymityProbe,
 } from '../utils/networkLeak';
 import { safeApiFetchJson } from '../utils/safeApi';
-import { auditBrowserFingerprintSurface } from '../utils/securityTools';
 import { HomeVpnBuilder } from './HomeVpnBuilder';
-import { TunnelLoadSimulator } from './TunnelLoadSimulator';
 import { VisualRing } from './VisualRing';
 import { WifiIotTool } from './WifiIotTool';
 
-type NetworkSubSection = 'leak' | 'stress' | 'wifi' | 'vpn' | 'fingerprint' | 'dns';
+type NetworkSubSection = 'leak' | 'vpn' | 'dns' | 'wifi';
 
 export function NetworkAuditTool() {
-  const [sub, setSub] = useState<NetworkSubSection>('stress');
-  const [showAdvancedNetwork, setShowAdvancedNetwork] = useState(false);
+  const [sub, setSub] = useState<NetworkSubSection>('leak');
+  const mountedRef = useRef(true);
 
-  // Real-Time DNS Leak & IP Anonymity Probe
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  // Real-Time IP, WebRTC & DoH Reachability Probe
   const [leakTesting, setLeakTesting] = useState(false);
   const [leakError, setLeakError] = useState<string | null>(null);
   const [leakReport, setLeakReport] = useState<NetworkAnonymityReport | null>(null);
@@ -53,9 +56,11 @@ export function NetworkAuditTool() {
         runClientDohProbe(),
       ]);
 
+      if (!mountedRef.current) return;
+
       if (!serverRes.ok || !serverRes.data) {
         setLeakError(
-          serverRes.error || 'Impossible de joindre la sonde d’anonymat réseau du serveur.'
+          serverRes.error || 'Impossible de joindre la sonde réseau du serveur.'
         );
         return;
       }
@@ -63,22 +68,22 @@ export function NetworkAuditTool() {
       const evaluated = evaluateNetworkAnonymity(serverRes.data, webrtc, clientDoh);
       setLeakReport(evaluated);
     } catch (err) {
+      if (!mountedRef.current) return;
       setLeakError(
-        err instanceof Error ? err.message : 'Erreur lors du test de fuite DNS et d’anonymat IP.'
+        err instanceof Error ? err.message : 'Erreur lors du test réseau IP / WebRTC / DoH.'
       );
     } finally {
-      setLeakTesting(false);
+      if (mountedRef.current) {
+        setLeakTesting(false);
+      }
     }
   }, []);
 
   useEffect(() => {
-    if (sub === 'leak' && !leakReport && !leakTesting) {
+    if (sub === 'leak' && !leakReport && !leakTesting && !leakError) {
       void runLiveAnonymityTest();
     }
-  }, [sub, leakReport, leakTesting, runLiveAnonymityTest]);
-
-  // Live Browser Fingerprint Audit
-  const fingerprint = useMemo(() => auditBrowserFingerprintSurface(), []);
+  }, [sub, leakReport, leakTesting, leakError, runLiveAnonymityTest]);
 
   // Live Domain DNS Security Inspector (SPF, DMARC, MX, CAA, DNSSEC, MTA-STS)
   const [domainInput, setDomainInput] = useState('');
@@ -93,7 +98,9 @@ export function NetworkAuditTool() {
 
   const handleInspectDomain = async (e: React.FormEvent) => {
     e.preventDefault();
-    const clean = domainInput.trim().toLowerCase().replace(/^https?:\/\//, '').split('/')[0];
+    const rawTrimmed = domainInput.trim().toLowerCase();
+    const withoutUser = rawTrimmed.includes('@') ? rawTrimmed.split('@').pop() || '' : rawTrimmed;
+    const clean = withoutUser.replace(/^https?:\/\//, '').split('/')[0].trim();
     if (!clean) return;
     setDnsLoading(true);
     try {
@@ -125,6 +132,8 @@ export function NetworkAuditTool() {
           .catch(() => ({ Answer: [] })),
       ]);
 
+      if (!mountedRef.current) return;
+
       const mtaAnswers: Array<{ data?: string }> = Array.isArray(mtaStsRes?.Answer)
         ? mtaStsRes.Answer
         : [];
@@ -138,63 +147,55 @@ export function NetworkAuditTool() {
         hasMtaSts,
       });
     } finally {
-      setDnsLoading(false);
+      if (mountedRef.current) {
+        setDnsLoading(false);
+      }
     }
   };
 
   return (
     <div className="space-y-6">
-      {/* Clean Underline Sub-Switcher: 2 primary tabs + optional advanced */}
-      <div className="flex items-center justify-between gap-2 sm:gap-3 border-b border-[#26231F]">
-        <div className="flex-1 min-w-0 flex items-center gap-3.5 sm:gap-6 overflow-x-auto">
-          {(
-            [
-              { id: 'stress', label: 'Tunnel & Relais', shortLabel: 'Tunnel', icon: Activity },
-              { id: 'leak', label: 'Fuite DNS & IP', shortLabel: 'Fuite DNS', icon: Radar },
-              { id: 'wifi', label: 'Mon Wi-Fi', shortLabel: 'Wi-Fi', icon: Wifi },
-              ...(showAdvancedNetwork
-                ? ([
-                    { id: 'vpn', label: 'VPN Maison', shortLabel: 'VPN', icon: Lock },
-                    { id: 'fingerprint', label: 'Navigateur', shortLabel: 'Navigateur', icon: Fingerprint },
-                    { id: 'dns', label: 'Domaine', shortLabel: 'Domaine', icon: Globe },
-                  ] as const)
-                : []),
-            ] as const
-          ).map((item) => {
-            const Icon = item.icon;
-            const active = sub === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setSub(item.id)}
-                className={`inline-flex items-center gap-1.5 sm:gap-2 pb-2.5 text-xs font-medium border-b-2 -mb-px whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                  active
-                    ? 'border-[#38C693] text-[#F2EFE9]'
-                    : 'border-transparent text-[#8E877C] hover:text-[#CFC8BC]'
-                }`}
-              >
-                <Icon className="w-3.5 h-3.5" aria-hidden="true" />
-                <span className="sm:hidden">{item.shortLabel}</span>
-                <span className="hidden sm:inline">{item.label}</span>
-              </button>
-            );
-          })}
-        </div>
-
-        <button
-          type="button"
-          onClick={() => setShowAdvancedNetwork((v) => !v)}
-          className="pl-3 pb-2.5 border-l border-[#26231F] text-xs font-medium text-[#8E877C] hover:text-[#38C693] whitespace-nowrap shrink-0 cursor-pointer"
-        >
-          {showAdvancedNetwork ? 'Moins' : '+ Plus'}
-        </button>
+      {/* Flat 4-Tab Underline Sub-Switcher */}
+      <div
+        role="tablist"
+        aria-label="Outils réseau"
+        className="flex items-center gap-4 sm:gap-6 border-b border-[#E7E1D6] dark:border-[#26231F] overflow-x-auto"
+      >
+        {(
+          [
+            { id: 'leak', label: 'IP, WebRTC & DoH', shortLabel: 'IP & WebRTC', icon: Radar },
+            { id: 'vpn', label: 'VPN Maison', shortLabel: 'VPN', icon: Lock },
+            { id: 'dns', label: 'Sécurité domaine', shortLabel: 'Domaine', icon: Globe },
+            { id: 'wifi', label: 'Hygiène Wi-Fi & IoT', shortLabel: 'Wi-Fi', icon: Wifi },
+          ] as const
+        ).map((item) => {
+          const Icon = item.icon;
+          const active = sub === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => setSub(item.id)}
+              className={`inline-flex items-center gap-1.5 sm:gap-2 pb-2.5 text-xs font-medium border-b-2 -mb-px whitespace-nowrap shrink-0 transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1F5E43] dark:focus-visible:ring-[#38C693] ${
+                active
+                  ? 'border-[#1F5E43] text-[#1F1D1A] dark:border-[#38C693] dark:text-[#F2EFE9]'
+                  : 'border-transparent text-[#5C554D] hover:text-[#1F1D1A] dark:text-[#A39B8F] dark:hover:text-[#F2EFE9]'
+              }`}
+            >
+              <Icon className="w-3.5 h-3.5" aria-hidden="true" />
+              <span className="sm:hidden">{item.shortLabel}</span>
+              <span className="hidden sm:inline">{item.label}</span>
+            </button>
+          );
+        })}
       </div>
 
-      {/* 1. Real-Time DNS Leak, WebRTC & IP Anonymity Test */}
+      {/* 1. Real-Time IP, WebRTC & DoH Reachability */}
       {sub === 'leak' && (
         <section
-          aria-label="Test de fuite DNS et anonymat IP en temps réel"
+          aria-label="Diagnostic IP, WebRTC et joignabilité DoH"
           className="space-y-6"
         >
           <div className="flex flex-wrap items-center justify-between gap-4">
@@ -206,11 +207,11 @@ export function NetworkAuditTool() {
                 sublabel={leakReport ? leakReport.verdict : 'Test'}
               />
               <div className="space-y-1 min-w-0">
-                <h2 className="font-display text-xl font-medium text-[#F2EFE9]">
-                  Fuite DNS, WebRTC &amp; IP
+                <h2 className="font-display text-xl font-medium text-[#1F1D1A] dark:text-[#F2EFE9]">
+                  IP publique, WebRTC &amp; joignabilité DoH
                 </h2>
-                <p className="text-xs text-[#8E877C]">
-                  IP observée, candidats WebRTC, résolveurs DoH &amp; DNSSEC
+                <p className="text-xs text-[#5C554D] dark:text-[#A39B8F]">
+                  Adresse IP observée, fuite ICE WebRTC et accessibilité des résolveurs DoH / DNSSEC
                 </p>
               </div>
             </div>
@@ -219,7 +220,7 @@ export function NetworkAuditTool() {
               type="button"
               onClick={() => void runLiveAnonymityTest()}
               disabled={leakTesting}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-full text-xs font-semibold bg-[#38C693] text-[#0E0D0C] hover:bg-[#49D3A2] transition-colors cursor-pointer disabled:opacity-50 shrink-0"
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-full text-xs font-semibold bg-[#1F5E43] text-white hover:bg-[#174A34] dark:bg-[#38C693] dark:text-[#0E0D0C] dark:hover:bg-[#49D3A2] transition-colors cursor-pointer disabled:opacity-50 shrink-0"
             >
               {leakTesting ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
@@ -231,90 +232,100 @@ export function NetworkAuditTool() {
           </div>
 
           {leakError && (
-            <div className="py-3 border-y border-[#E05A47]/35 flex items-center gap-2.5 text-xs text-[#E8B4AC]">
-              <AlertTriangle className="w-4 h-4 text-[#E05A47] shrink-0" aria-hidden="true" />
+            <div
+              role="alert"
+              className="py-3 px-4 rounded-2xl bg-[#FFF3F1] dark:bg-[#221614] border border-[#B83824]/30 dark:border-[#E05A47]/35 flex items-center gap-2.5 text-xs text-[#B83824] dark:text-[#E8B4AC]"
+            >
+              <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />
               <span>{leakError}</span>
             </div>
           )}
 
           {leakTesting && !leakReport && (
-            <div className="py-12 flex flex-col items-center justify-center gap-3 text-xs text-[#9B9488]">
-              <Loader2 className="w-6 h-6 animate-spin text-[#38C693]" aria-hidden="true" />
-              <span>Sonde IP, WebRTC et DNS-over-HTTPS en direct...</span>
+            <div className="py-12 flex flex-col items-center justify-center gap-3 text-xs text-[#5C554D] dark:text-[#A39B8F]">
+              <Loader2 className="w-6 h-6 animate-spin text-[#1F5E43] dark:text-[#38C693]" aria-hidden="true" />
+              <span>Sonde IP, WebRTC et joignabilité DoH en cours...</span>
             </div>
           )}
 
           {leakReport && (
-            <div className="divide-y divide-[#221F1B]">
+            <div className="divide-y divide-[#E7E1D6] dark:divide-[#221F1B]">
               {/* Primary Hairline-Divided Telemetry Strip */}
-              <div className="py-5 border-t border-[#221F1B] grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-[#221F1B]">
+              <div className="py-5 border-t border-[#E7E1D6] dark:border-[#221F1B] grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-[#E7E1D6] dark:divide-[#221F1B]">
                 <div className="py-2 sm:py-0 sm:pr-5 space-y-1">
-                  <p className="text-[11px] text-[#8E877C]">IP observée</p>
-                  <p className="text-sm font-mono font-semibold text-[#F2EFE9] break-all">
+                  <p className="text-[11px] text-[#5C554D] dark:text-[#A39B8F]">IP observée</p>
+                  <p className="text-sm font-mono font-semibold text-[#1F1D1A] dark:text-[#F2EFE9] break-all">
                     {leakReport.server.observedIp}
                   </p>
-                  <p className="text-[11px] font-mono text-[#7B756B]">
+                  <p className="text-[11px] font-mono text-[#5C554D] dark:text-[#A39B8F]">
                     {leakReport.server.ipVersion} ·{' '}
                     {leakReport.server.transportEncrypted ? 'TLS actif' : 'Local HTTP'}
                   </p>
                 </div>
 
                 <div className="py-2 sm:py-0 sm:px-5 space-y-1">
-                  <p className="text-[11px] text-[#8E877C]">Fuite WebRTC</p>
+                  <p className="text-[11px] text-[#5C554D] dark:text-[#A39B8F]">Fuite WebRTC</p>
                   <p
                     className={`text-sm font-semibold ${
                       leakReport.webrtcStatus === 'Masqué (mDNS)'
-                        ? 'text-[#38C693]'
+                        ? 'text-[#1F5E43] dark:text-[#38C693]'
                         : leakReport.webrtcStatus === 'IP publique exposée'
-                          ? 'text-[#E05A47]'
-                          : 'text-[#E8A849]'
+                          ? 'text-[#B83824] dark:text-[#E57A61]'
+                          : 'text-[#8F5A0C] dark:text-[#E8A849]'
                     }`}
                   >
                     {leakReport.webrtcStatus}
                   </p>
-                  <p className="text-[11px] font-mono text-[#7B756B]">
+                  <p className="text-[11px] font-mono text-[#5C554D] dark:text-[#A39B8F]">
                     {leakReport.webrtc.candidateCount} candidat
                     {leakReport.webrtc.candidateCount > 1 ? 's' : ''} ICE
                   </p>
                 </div>
 
                 <div className="py-2 sm:py-0 sm:px-5 space-y-1">
-                  <p className="text-[11px] text-[#8E877C]">Résolution DNS</p>
+                  <p className="text-[11px] text-[#5C554D] dark:text-[#A39B8F]">
+                    Joignabilité DoH / DNSSEC
+                  </p>
                   <p
                     className={`text-sm font-semibold ${
                       leakReport.dnsLeakStatus === 'Protégé (DoH + DNSSEC)'
-                        ? 'text-[#38C693]'
+                        ? 'text-[#1F5E43] dark:text-[#38C693]'
                         : leakReport.dnsLeakStatus === 'DNSSEC partiel'
-                          ? 'text-[#E8A849]'
-                          : 'text-[#E05A47]'
+                          ? 'text-[#8F5A0C] dark:text-[#E8A849]'
+                          : 'text-[#B83824] dark:text-[#E57A61]'
                     }`}
                   >
-                    {leakReport.dnsLeakStatus}
+                    {leakReport.clientDoh.cloudflareOk || leakReport.clientDoh.googleOk
+                      ? 'DoH joignable (CF/Google)'
+                      : 'DoH bloqué ou filtré'}
                   </p>
-                  <p className="text-[11px] font-mono text-[#7B756B]">
+                  <p className="text-[11px] font-mono text-[#5C554D] dark:text-[#A39B8F]">
                     CF {leakReport.clientDoh.cloudflareLatencyMs ?? leakReport.server.cloudflareLatencyMs ?? '—'} ms ·
                     Google {leakReport.clientDoh.googleLatencyMs ?? leakReport.server.googleLatencyMs ?? '—'} ms
                   </p>
                 </div>
 
                 <div className="py-2 sm:py-0 sm:pl-5 space-y-1">
-                  <p className="text-[11px] text-[#8E877C]">Sortie DNS &amp; GPC</p>
-                  <p className="text-sm font-mono font-semibold text-[#F2EFE9] truncate">
+                  <p className="text-[11px] text-[#5C554D] dark:text-[#A39B8F]">
+                    Indice résolveur &amp; GPC
+                  </p>
+                  <p className="text-sm font-mono font-semibold text-[#1F1D1A] dark:text-[#F2EFE9] truncate">
                     {leakReport.clientDoh.resolverIpHint || leakReport.clientDoh.timezone}
                   </p>
-                  <p className="text-[11px] font-mono text-[#7B756B]">
+                  <p className="text-[11px] font-mono text-[#5C554D] dark:text-[#A39B8F]">
                     GPC {leakReport.clientDoh.gpcEnabled ? 'Actif' : 'Inactif'} ·{' '}
                     {leakReport.clientDoh.timezone}
                   </p>
                 </div>
               </div>
 
-              {/* Prioritized Live Findings (Clean Hairline Rows) */}
+              {/* Prioritized Live Findings */}
               <div className="py-5 space-y-3">
-                <p className="text-xs text-[#8E877C]">
-                  Diagnostic temps réel · {leakReport.findings.length} points
+                <p className="text-xs text-[#5C554D] dark:text-[#A39B8F]">
+                  Diagnostic temps réel · {leakReport.findings.length} points (remarque : un navigateur
+                  ne peut pas inspecter le résolveur DNS système du système d’exploitation)
                 </p>
-                <div className="divide-y divide-[#1C1A17]">
+                <div className="divide-y divide-[#EDE7DC] dark:divide-[#1C1A17]">
                   {leakReport.findings.map((finding) => (
                     <div
                       key={finding.id}
@@ -322,110 +333,49 @@ export function NetworkAuditTool() {
                     >
                       {finding.severity === 'safe' ? (
                         <ShieldCheck
-                          className="w-4 h-4 text-[#38C693] shrink-0 mt-0.5"
+                          className="w-4 h-4 text-[#1F5E43] dark:text-[#38C693] shrink-0 mt-0.5"
                           aria-hidden="true"
                         />
                       ) : finding.severity === 'high' ? (
                         <ShieldAlert
-                          className="w-4 h-4 text-[#E05A47] shrink-0 mt-0.5"
+                          className="w-4 h-4 text-[#B83824] dark:text-[#E57A61] shrink-0 mt-0.5"
                           aria-hidden="true"
                         />
                       ) : (
                         <AlertTriangle
-                          className="w-4 h-4 text-[#E8A849] shrink-0 mt-0.5"
+                          className="w-4 h-4 text-[#8F5A0C] dark:text-[#E8A849] shrink-0 mt-0.5"
                           aria-hidden="true"
                         />
                       )}
                       <div className="space-y-0.5 min-w-0">
-                        <p className="font-medium text-[#F2EFE9]">{finding.label}</p>
-                        <p className="text-[#8E877C] leading-relaxed">{finding.detail}</p>
+                        <p className="font-medium text-[#1F1D1A] dark:text-[#F2EFE9]">
+                          {finding.label}
+                        </p>
+                        <p className="text-[#5C554D] dark:text-[#A39B8F] leading-relaxed">
+                          {finding.detail}
+                        </p>
                       </div>
                     </div>
                   ))}
                 </div>
-              </div>
-
-              <div className="pt-4 flex flex-wrap items-center justify-between gap-2 text-xs">
-                <span className="text-[#8E877C]">
-                  Tester la résistance du tunnel sous charge DNS :
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setSub('stress')}
-                  className="font-medium text-[#38C693] hover:underline cursor-pointer whitespace-nowrap"
-                >
-                  Ouvrir Tunnel &amp; Relais →
-                </button>
               </div>
             </div>
           )}
         </section>
       )}
 
-      {/* 1b. Real-Time E2E Tunnel Load & DNS Interception Simulator + Tutorial */}
-      {sub === 'stress' && (
-        <TunnelLoadSimulator
-          onOpenVpnBuilder={() => setSub('vpn')}
-          onOpenLeakTest={() => setSub('leak')}
-        />
-      )}
-
-      {/* 2. Wi-Fi, Ports & IoT Audit */}
-      {sub === 'wifi' && <WifiIotTool />}
-
-      {/* 2b. Self-Hosted Home VPN (WireGuard) */}
+      {/* 2. Self-Hosted Home VPN (WireGuard) */}
       {sub === 'vpn' && <HomeVpnBuilder />}
 
-      {/* 3. Live Browser Fingerprint Audit */}
-      {sub === 'fingerprint' && (
-        <section className="space-y-6">
-          <div className="flex flex-wrap items-center justify-between gap-4">
-            <div className="flex items-center gap-4">
-              <VisualRing value={fingerprint.privacyScore} size={82} strokeWidth={6} />
-              <div className="space-y-1">
-                <h2 className="font-display text-xl font-medium text-[#F2EFE9]">
-                  Exposition du navigateur
-                </h2>
-                <p className="text-xs text-[#8E877C]">
-                  Mesure locale directe · {fingerprint.signals.length} signaux
-                </p>
-              </div>
-            </div>
-          </div>
-
-          <div className="border-t border-[#221F1B] grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 divide-y sm:divide-x divide-[#1E1C19]">
-            {fingerprint.signals.map((sig) => (
-              <div key={sig.label} className="p-4 space-y-1">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] font-mono text-[#8E877C]">
-                    {sig.label}
-                  </span>
-                  <span
-                    className={`w-2 h-2 rounded-full ${
-                      sig.risk === 'high'
-                        ? 'bg-[#E05A47]'
-                        : sig.risk === 'medium'
-                          ? 'bg-[#E8A849]'
-                          : 'bg-[#38C693]'
-                    }`}
-                  />
-                </div>
-                <p className="text-sm font-medium text-[#F2EFE9] break-words">{sig.value}</p>
-              </div>
-            ))}
-          </div>
-        </section>
-      )}
-
-      {/* 4. Live Domain DNS Inspector (SPF / DMARC / MX / CAA) */}
+      {/* 3. Live Domain DNS Security Inspector (SPF / DMARC / MX / CAA / DNSSEC) */}
       {sub === 'dns' && (
         <section className="space-y-5">
           <div className="space-y-1">
-            <h2 className="font-display text-xl font-medium text-[#F2EFE9]">
-              Inspecteur DNS (SPF, DMARC, MX, CAA)
+            <h2 className="font-display text-xl font-medium text-[#1F1D1A] dark:text-[#F2EFE9]">
+              Inspecteur DNS de domaine (SPF, DMARC, CAA, DNSSEC)
             </h2>
-            <p className="text-xs text-[#8E877C]">
-              Protections anti-usurpation email et certificats TLS en direct via DoH
+            <p className="text-xs text-[#5C554D] dark:text-[#A39B8F]">
+              Vérification en direct des protections anti-usurpation email et certificats TLS via DoH
             </p>
           </div>
 
@@ -435,34 +385,34 @@ export function NetworkAuditTool() {
           >
             <div className="relative flex-1">
               <Search
-                className="w-4 h-4 text-[#8E877C] absolute left-3.5 top-1/2 -translate-y-1/2"
+                className="w-4 h-4 text-[#5C554D] dark:text-[#A39B8F] absolute left-3.5 top-1/2 -translate-y-1/2"
                 aria-hidden="true"
               />
               <input
                 type="text"
                 value={domainInput}
                 onChange={(e) => setDomainInput(e.target.value)}
-                placeholder="domaine.fr ou mon@domaine.fr"
+                placeholder="domaine.fr ou adresse@domaine.fr"
                 aria-label="Nom de domaine à inspecter"
-                className="w-full pl-10 pr-4 py-2.5 text-xs font-mono rounded-full bg-[#141311] border border-[#2A2723] text-[#F2EFE9] focus:outline-none focus:border-[#38C693]"
+                className="w-full pl-10 pr-4 py-2.5 text-xs font-mono rounded-full bg-white dark:bg-[#141311] border border-[#DDD6C9] dark:border-[#2A2723] text-[#1F1D1A] dark:text-[#F2EFE9] focus:outline-none focus:border-[#1F5E43] dark:focus:border-[#38C693]"
               />
             </div>
             <button
               type="submit"
               disabled={dnsLoading || !domainInput.trim()}
-              className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-full text-xs font-semibold bg-[#38C693] text-[#0E0D0C] cursor-pointer disabled:opacity-50"
+              className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-full text-xs font-semibold bg-[#1F5E43] text-white dark:bg-[#38C693] dark:text-[#0E0D0C] cursor-pointer disabled:opacity-50"
             >
               {dnsLoading ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
               ) : (
-                <Globe className="w-3.5 h-3.5" />
+                <Globe className="w-3.5 h-3.5" aria-hidden="true" />
               )}
               <span>Inspecter DNS</span>
             </button>
           </form>
 
           {dnsResult && (
-            <div className="pt-5 border-t border-[#221F1B] space-y-4">
+            <div className="pt-5 border-t border-[#E7E1D6] dark:border-[#221F1B] space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-4">
                 <div className="flex items-center gap-3.5">
                   <VisualRing
@@ -471,22 +421,30 @@ export function NetworkAuditTool() {
                     strokeWidth={5}
                   />
                   <div>
-                    <p className="text-base font-semibold text-[#F2EFE9]">{dnsResult.domain}</p>
-                    <p className="text-[11px] font-mono text-[#8E877C]">
+                    <p className="text-base font-semibold text-[#1F1D1A] dark:text-[#F2EFE9]">
+                      {dnsResult.domain}
+                    </p>
+                    <p className="text-[11px] font-mono text-[#5C554D] dark:text-[#A39B8F]">
                       {dnsResult.dnsCheckedLive ? 'Résolu en direct via DoH' : 'Hors-ligne'}
                     </p>
                   </div>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-4 text-xs font-mono">
-                  <span className={dnsResult.hasSpf ? 'text-[#38C693]' : 'text-[#E05A47]'}>
+                  <span
+                    className={
+                      dnsResult.hasSpf
+                        ? 'text-[#1F5E43] dark:text-[#38C693]'
+                        : 'text-[#B83824] dark:text-[#E57A61]'
+                    }
+                  >
                     SPF {dnsResult.hasSpf ? 'Actif' : 'Absent'}
                   </span>
                   <span
                     className={
                       dnsResult.dmarcPolicy === 'reject' || dnsResult.dmarcPolicy === 'quarantine'
-                        ? 'text-[#38C693]'
-                        : 'text-[#E8A849]'
+                        ? 'text-[#1F5E43] dark:text-[#38C693]'
+                        : 'text-[#8F5A0C] dark:text-[#E8A849]'
                     }
                   >
                     DMARC {dnsResult.hasDmarc ? dnsResult.dmarcPolicy : 'Absent'}
@@ -495,20 +453,30 @@ export function NetworkAuditTool() {
                     <>
                       <span
                         className={
-                          extraRecords.dnssecValidated ? 'text-[#38C693]' : 'text-[#E8A849]'
+                          extraRecords.dnssecValidated
+                            ? 'text-[#1F5E43] dark:text-[#38C693]'
+                            : 'text-[#8F5A0C] dark:text-[#E8A849]'
                         }
                       >
                         DNSSEC {extraRecords.dnssecValidated ? 'Signé' : 'Absent'}
                       </span>
                       <span
-                        className={extraRecords.hasMtaSts ? 'text-[#38C693]' : 'text-[#9B9488]'}
+                        className={
+                          extraRecords.hasMtaSts
+                            ? 'text-[#1F5E43] dark:text-[#38C693]'
+                            : 'text-[#5C554D] dark:text-[#A39B8F]'
+                        }
                       >
                         MTA-STS {extraRecords.hasMtaSts ? 'Actif' : 'Absent'}
                       </span>
-                      <span className="text-[#CFC8BC]">MX ({extraRecords.mxCount})</span>
+                      <span className="text-[#1F1D1A] dark:text-[#CFC8BC]">
+                        MX ({extraRecords.mxCount})
+                      </span>
                       <span
                         className={
-                          extraRecords.caaCount > 0 ? 'text-[#38C693]' : 'text-[#9B9488]'
+                          extraRecords.caaCount > 0
+                            ? 'text-[#1F5E43] dark:text-[#38C693]'
+                            : 'text-[#5C554D] dark:text-[#A39B8F]'
                         }
                       >
                         CAA ({extraRecords.caaCount})
@@ -519,18 +487,24 @@ export function NetworkAuditTool() {
               </div>
 
               {dnsResult.findings.length === 0 ? (
-                <div className="flex items-center gap-2 text-xs text-[#38C693]">
-                  <CheckCircle2 className="w-4 h-4" />
+                <div className="flex items-center gap-2 text-xs text-[#1F5E43] dark:text-[#38C693]">
+                  <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
                   <span>Protections email anti-usurpation conformes.</span>
                 </div>
               ) : (
-                <ul className="divide-y divide-[#1C1A17]">
+                <ul className="divide-y divide-[#EDE7DC] dark:divide-[#1C1A17]">
                   {dnsResult.findings.map((f) => (
-                    <li key={f.title} className="py-2.5 flex items-start gap-2 text-xs text-[#CFC8BC]">
-                      <ShieldAlert className="w-4 h-4 text-[#E05A47] shrink-0 mt-0.5" />
+                    <li
+                      key={f.title}
+                      className="py-2.5 flex items-start gap-2 text-xs text-[#1F1D1A] dark:text-[#CFC8BC]"
+                    >
+                      <ShieldAlert
+                        className="w-4 h-4 text-[#B83824] dark:text-[#E57A61] shrink-0 mt-0.5"
+                        aria-hidden="true"
+                      />
                       <div>
-                        <p className="font-semibold text-[#F2EFE9]">{f.title}</p>
-                        <p className="text-[#8E877C]">{f.why}</p>
+                        <p className="font-semibold text-[#1F1D1A] dark:text-[#F2EFE9]">{f.title}</p>
+                        <p className="text-[#5C554D] dark:text-[#A39B8F]">{f.why}</p>
                       </div>
                     </li>
                   ))}
@@ -540,6 +514,9 @@ export function NetworkAuditTool() {
           )}
         </section>
       )}
+
+      {/* 4. Local Wi-Fi Hygiene & IoT Checklist */}
+      {sub === 'wifi' && <WifiIotTool />}
     </div>
   );
 }

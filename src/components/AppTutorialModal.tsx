@@ -7,6 +7,7 @@ import {
   saveAppTutorialDone,
   type TutorialVisualSceneId,
 } from '../utils/appTutorial';
+import { ModalDialog } from './ModalDialog';
 
 interface AppTutorialModalProps {
   open: boolean;
@@ -29,10 +30,9 @@ function TutorialVisualStage({
         viewBox="0 0 520 200"
         className="w-full h-auto block"
         role="img"
-        aria-label="Aperçu visuel de l'écran d'accueil Vigilys : score sur 100 et veille IP/DNS en direct"
+        aria-label="Aperçu visuel de l'écran d'accueil Vigilys : score sur 100 et veille IP/DoH en direct"
       >
         <rect x="8" y="8" width="504" height="184" rx="22" fill="#12110F" stroke="#26231F" />
-        {/* Mini Score Ring */}
         <circle cx="102" cy="100" r="46" fill="none" stroke="#24211D" strokeWidth="8" />
         <circle
           cx="102"
@@ -67,11 +67,10 @@ function TutorialVisualStage({
           Serein
         </text>
 
-        {/* Right Side: Live Proactive IP/DNS Bar + Single Action */}
         <rect x="176" y="34" width="312" height="66" rx="16" fill="#161513" stroke="#2A2723" />
         <circle cx="198" cy="54" r="4" fill="#38C693" className="vigilys-live-beacon" />
         <text x="210" y="58" fill="#F2EFE9" fontSize="11.5" fontWeight="600" fontFamily="Manrope, sans-serif">
-          Veille IP &amp; DNS
+          Veille IP &amp; DoH
         </text>
         <text x="472" y="58" textAnchor="end" fill="#38C693" fontSize="10" fontFamily="JetBrains Mono, monospace">
           Stable
@@ -90,7 +89,6 @@ function TutorialVisualStage({
         <circle cx="333" cy="78" r="4" fill="#38C693" />
         <circle cx="470" cy="78" r="4" fill="#38C693" />
 
-        {/* Single Clear CTA visual */}
         <rect x="176" y="118" width="176" height="40" rx="20" fill="#38C693" />
         <text
           x="264"
@@ -101,7 +99,7 @@ function TutorialVisualStage({
           fontWeight="700"
           fontFamily="Manrope, sans-serif"
         >
-          Tout protéger · 1 clic
+          Lancer un scan complet
         </text>
         <rect x="364" y="118" width="124" height="40" rx="20" fill="#161513" stroke="#2E2A25" />
         <text
@@ -128,7 +126,6 @@ function TutorialVisualStage({
         aria-label="Schéma visuel des comptes protégés, des accès vérifiés et des fuites surveillées"
       >
         <rect x="8" y="8" width="504" height="184" rx="22" fill="#12110F" stroke="#26231F" />
-        {/* 3 Visual Account Rows */}
         {[
           { y: 30, name: 'Google & Gmail', tag: 'Protégé', color: '#38C693' },
           { y: 82, name: 'Banque & Social', tag: '2FA active', color: '#38C693' },
@@ -168,7 +165,6 @@ function TutorialVisualStage({
           </g>
         ))}
 
-        {/* Shield Hub on Right */}
         <line
           x1="338"
           y1="49"
@@ -220,11 +216,9 @@ function TutorialVisualStage({
           viewBox="0 0 520 176"
           className="w-full h-auto block"
           role="img"
-          aria-label="Schéma interactif montrant le trajet d'un tunnel chiffré rapide vers Zurich face à une connexion non protégée"
+          aria-label="Schéma montrant votre VPN maison WireGuard face à un Wi-Fi public exposé"
         >
           <rect x="8" y="8" width="504" height="160" rx="22" fill="#12110F" stroke="#26231F" />
-
-          {/* Route curves */}
           <path
             d="M 76 116 Q 260 28, 444 116"
             fill="none"
@@ -245,13 +239,11 @@ function TutorialVisualStage({
             className="vigilys-flow-dash"
           />
 
-          {/* Left: Vous */}
           <circle cx="76" cy="116" r="22" fill="#161513" stroke="#3A352E" strokeWidth="1.5" />
           <text x="76" y="120" textAnchor="middle" fill="#F2EFE9" fontSize="11" fontWeight="600">
             Vous
           </text>
 
-          {/* Center: Relay or Snoop */}
           <rect
             x="196"
             y={tunnelDemoProtected ? '42' : '92'}
@@ -270,7 +262,7 @@ function TutorialVisualStage({
             fontSize="11.5"
             fontWeight="600"
           >
-            {tunnelDemoProtected ? 'Zurich · CH' : 'Wi-Fi exposé'}
+            {tunnelDemoProtected ? 'VPN Maison' : 'Wi-Fi exposé'}
           </text>
           <text
             x="260"
@@ -280,23 +272,21 @@ function TutorialVisualStage({
             fontSize="10"
             fontFamily="JetBrains Mono, monospace"
           >
-            {tunnelDemoProtected ? '22 ms · Chiffré' : 'DNS intercepté'}
+            {tunnelDemoProtected ? 'WireGuard X25519' : 'Trafic exposé'}
           </text>
 
-          {/* Right: Web */}
           <circle cx="444" cy="116" r="22" fill="#161513" stroke={color} strokeWidth="1.5" />
           <text x="444" y="120" textAnchor="middle" fill="#F2EFE9" fontSize="11" fontWeight="600">
             Web
           </text>
         </svg>
 
-        {/* Interactive Mini Toggle right inside Step 3 */}
         <div className="flex justify-center">
           <button
             type="button"
             data-testid="tutorial-tunnel-demo-toggle"
             onClick={onToggleTunnelDemo}
-            className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full text-xs font-medium bg-[#12110F] border border-[#2E2A25] text-[#F2EFE9] hover:border-[#38C693] transition-colors cursor-pointer"
+            className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full text-xs font-medium bg-[#FAF8F4] dark:bg-[#12110F] border border-[#DDD6C9] dark:border-[#2E2A25] text-[#1F1D1A] dark:text-[#F2EFE9] hover:border-[#1F5E43] dark:hover:border-[#38C693] transition-colors cursor-pointer"
           >
             <span
               aria-hidden="true"
@@ -304,7 +294,7 @@ function TutorialVisualStage({
               style={{ backgroundColor: color }}
             />
             <span>
-              {tunnelDemoProtected ? 'Voir sans protection' : 'Activer le tunnel E2E'}
+              {tunnelDemoProtected ? 'Voir sans protection' : 'Simuler avec VPN WireGuard'}
             </span>
           </button>
         </div>
@@ -312,7 +302,6 @@ function TutorialVisualStage({
     );
   }
 
-  // Scene 4: Vault + FIDO2 + Emergency
   return (
     <svg
       viewBox="0 0 520 200"
@@ -321,7 +310,6 @@ function TutorialVisualStage({
       aria-label="Schéma visuel du coffre verrouillé par code PIN et clé physique USB FIDO2"
     >
       <rect x="8" y="8" width="504" height="184" rx="22" fill="#12110F" stroke="#26231F" />
-      {/* Left: PIN Pad */}
       <rect x="34" y="42" width="118" height="116" rx="18" fill="#161513" stroke="#2A2723" />
       <text x="93" y="70" textAnchor="middle" fill="#9B9488" fontSize="10.5" fontFamily="JetBrains Mono, monospace">
         CODE PIN
@@ -333,7 +321,6 @@ function TutorialVisualStage({
         Verrouillé
       </text>
 
-      {/* Center: Plus + Vault */}
       <line
         x1="152"
         y1="100"
@@ -354,7 +341,6 @@ function TutorialVisualStage({
         strokeLinecap="round"
       />
 
-      {/* Right: USB FIDO2 + Drive */}
       <line
         x1="312"
         y1="100"
@@ -393,15 +379,10 @@ export function AppTutorialModal({
   const [tunnelDemoProtected, setTunnelDemoProtected] = useState(true);
 
   useEffect(() => {
-    if (!open) return;
-    const handleKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', handleKey);
-    return () => window.removeEventListener('keydown', handleKey);
-  }, [open, onClose]);
-
-  if (!open) return null;
+    if (open) {
+      setStepIdx(0);
+    }
+  }, [open]);
 
   const step = getTutorialStep(stepIdx);
   const isFirst = stepIdx === 0;
@@ -419,32 +400,34 @@ export function AppTutorialModal({
   };
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="vigilys-app-tutorial-title"
-      data-testid="app-tutorial-modal"
-      className="fixed inset-0 z-50 bg-black/82 flex items-center justify-center p-4 overflow-y-auto"
+    <ModalDialog
+      open={open}
+      onClose={onClose}
+      labelledBy="vigilys-app-tutorial-title"
+      maxWidthClass="max-w-lg"
+      panelClassName="p-5 sm:p-7 space-y-5 my-auto"
     >
-      <div className="w-full max-w-lg bg-[#161513] border border-[#2A2723] rounded-3xl p-5 sm:p-7 space-y-5 my-auto shadow-2xl">
-        {/* Top Row: Step Switcher Dots + Close */}
+      <div data-testid="app-tutorial-modal" className="space-y-5">
+        {/* Top Row: Step Switcher Tabs + Close */}
         <div className="flex items-center justify-between gap-3">
           <div
             role="tablist"
             aria-label="Étapes du guide visuel"
-            className="flex items-center gap-1.5"
+            className="flex-1 min-w-0 flex items-center gap-1.5 overflow-x-auto pb-1"
           >
             {APP_TUTORIAL_STEPS.map((s, idx) => (
               <button
                 key={s.id}
+                id={`tutorial-tab-${s.id}`}
                 type="button"
                 role="tab"
                 aria-selected={idx === stepIdx}
+                aria-controls={`tutorial-panel-${s.id}`}
                 onClick={() => setStepIdx(idx)}
-                className={`px-2.5 py-1 rounded-full text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                className={`px-2.5 py-1 rounded-full text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                   idx === stepIdx
-                    ? 'bg-[#38C693] text-[#0E0D0C] font-semibold'
-                    : 'text-[#8E877C] hover:text-[#F2EFE9]'
+                    ? 'bg-[#1F5E43] text-white dark:bg-[#38C693] dark:text-[#0E0D0C] font-semibold'
+                    : 'text-[#5C554D] hover:text-[#1F1D1A] dark:text-[#A39B8F] dark:hover:text-[#F2EFE9]'
                 }`}
               >
                 {s.labelFr}
@@ -456,40 +439,48 @@ export function AppTutorialModal({
             type="button"
             onClick={onClose}
             aria-label="Fermer le guide"
-            className="w-8 h-8 rounded-full inline-flex items-center justify-center text-[#8E877C] hover:text-[#F2EFE9] hover:bg-[#1F1D1A] transition-colors cursor-pointer shrink-0"
+            className="w-8 h-8 rounded-full inline-flex items-center justify-center text-[#5C554D] hover:text-[#1F1D1A] hover:bg-[#FAF8F4] dark:text-[#A39B8F] dark:hover:text-[#F2EFE9] dark:hover:bg-[#1F1D1A] transition-colors cursor-pointer shrink-0"
           >
             <X className="w-4 h-4" aria-hidden="true" />
           </button>
         </div>
 
-        {/* Dominant Visual Interactive Stage (80% of attention) */}
-        <TutorialVisualStage
-          scene={step.id}
-          tunnelDemoProtected={tunnelDemoProtected}
-          onToggleTunnelDemo={() => setTunnelDemoProtected((v) => !v)}
-        />
+        {/* Active Step Tabpanel */}
+        <div
+          role="tabpanel"
+          id={`tutorial-panel-${step.id}`}
+          aria-labelledby={`tutorial-tab-${step.id}`}
+          className="space-y-5"
+        >
+          <TutorialVisualStage
+            scene={step.id}
+            tunnelDemoProtected={tunnelDemoProtected}
+            onToggleTunnelDemo={() => setTunnelDemoProtected((v) => !v)}
+          />
 
-        {/* Ultra-Short Title + 1-Line Caption + 3 Unboxed Highlights */}
-        <div className="text-center space-y-2 px-1">
-          <h2
-            id="vigilys-app-tutorial-title"
-            className="font-display text-xl sm:text-2xl font-medium text-[#F2EFE9] tracking-tight"
-          >
-            {step.titleFr}
-          </h2>
-          <p className="text-xs sm:text-sm text-[#9B9488]">{step.captionFr}</p>
-          <p className="text-[11px] font-mono text-[#38C693] pt-0.5">
-            {step.highlightsFr.join(' · ')}
-          </p>
+          <div className="text-center space-y-2 px-1">
+            <h2
+              id="vigilys-app-tutorial-title"
+              className="font-display text-xl sm:text-2xl font-medium text-[#1F1D1A] dark:text-[#F2EFE9] tracking-tight"
+            >
+              {step.titleFr}
+            </h2>
+            <p className="text-xs sm:text-sm text-[#5C554D] dark:text-[#A39B8F]">
+              {step.captionFr}
+            </p>
+            <p className="text-[11px] font-mono text-[#1F5E43] dark:text-[#38C693] pt-0.5">
+              {step.highlightsFr.join(' · ')}
+            </p>
+          </div>
         </div>
 
-        {/* Minimal Action Footer */}
-        <div className="pt-2 border-t border-[#24211D] flex items-center justify-between gap-3">
+        {/* Action Footer */}
+        <div className="pt-2 border-t border-[#E7E1D6] dark:border-[#24211D] flex items-center justify-between gap-3">
           <button
             type="button"
             data-testid="app-tutorial-jump-btn"
             onClick={handleJump}
-            className="text-xs font-semibold text-[#38C693] hover:underline cursor-pointer whitespace-nowrap"
+            className="text-xs font-semibold text-[#1F5E43] dark:text-[#38C693] hover:underline cursor-pointer whitespace-nowrap"
           >
             {step.actionLabelFr} →
           </button>
@@ -500,7 +491,7 @@ export function AppTutorialModal({
                 type="button"
                 onClick={() => setStepIdx((i) => Math.max(0, i - 1))}
                 aria-label="Étape précédente"
-                className="w-9 h-9 rounded-full inline-flex items-center justify-center border border-[#3A352E] text-[#CFC8BC] hover:text-[#F2EFE9] cursor-pointer"
+                className="w-9 h-9 rounded-full inline-flex items-center justify-center border border-[#DDD6C9] dark:border-[#3A352E] text-[#1F1D1A] dark:text-[#CFC8BC] hover:bg-[#FAF8F4] dark:hover:text-[#F2EFE9] cursor-pointer"
               >
                 <ArrowLeft className="w-4 h-4" aria-hidden="true" />
               </button>
@@ -513,7 +504,7 @@ export function AppTutorialModal({
                 onClick={() =>
                   setStepIdx((i) => Math.min(APP_TUTORIAL_STEPS.length - 1, i + 1))
                 }
-                className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-full text-xs font-semibold bg-[#38C693] hover:bg-[#49D3A2] text-[#0E0D0C] transition-colors cursor-pointer whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-full text-xs font-semibold bg-[#1F5E43] hover:bg-[#174A34] text-white dark:bg-[#38C693] dark:hover:bg-[#49D3A2] dark:text-[#0E0D0C] transition-colors cursor-pointer whitespace-nowrap"
               >
                 <span>Suivant</span>
                 <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
@@ -523,7 +514,7 @@ export function AppTutorialModal({
                 type="button"
                 data-testid="app-tutorial-finish-btn"
                 onClick={handleFinish}
-                className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-full text-xs font-semibold bg-[#38C693] hover:bg-[#49D3A2] text-[#0E0D0C] transition-colors cursor-pointer whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-full text-xs font-semibold bg-[#1F5E43] hover:bg-[#174A34] text-white dark:bg-[#38C693] dark:hover:bg-[#49D3A2] dark:text-[#0E0D0C] transition-colors cursor-pointer whitespace-nowrap"
               >
                 <Check className="w-3.5 h-3.5" aria-hidden="true" />
                 <span>C’est parti</span>
@@ -532,6 +523,6 @@ export function AppTutorialModal({
           </div>
         </div>
       </div>
-    </div>
+    </ModalDialog>
   );
 }

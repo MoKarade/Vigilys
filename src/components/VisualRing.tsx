@@ -13,16 +13,16 @@ interface VisualRingProps {
 
 export function getScoreStrokeClass(value: number | null): string {
   if (value === null) return 'stroke-[#DDD6C9] dark:stroke-[#332F29]';
-  if (value >= 80) return 'stroke-[#2D6A4F] dark:stroke-[#74C69D]';
-  if (value >= 55) return 'stroke-[#C98A2E] dark:stroke-[#E9B44C]';
-  return 'stroke-[#C25438] dark:stroke-[#E57A61]';
+  if (value >= 80) return 'stroke-[#1F5E43] dark:stroke-[#38C693]';
+  if (value >= 55) return 'stroke-[#A66B14] dark:stroke-[#E9B44C]';
+  return 'stroke-[#B83824] dark:stroke-[#E57A61]';
 }
 
 export function getScoreTextClass(value: number | null): string {
-  if (value === null) return 'text-[#8C8478] dark:text-[#8E877C]';
-  if (value >= 80) return 'text-[#2D6A4F] dark:text-[#74C69D]';
-  if (value >= 55) return 'text-[#A8701F] dark:text-[#E9B44C]';
-  return 'text-[#B84A32] dark:text-[#E57A61]';
+  if (value === null) return 'text-[#5C554D] dark:text-[#A39B8F]';
+  if (value >= 80) return 'text-[#1F5E43] dark:text-[#74C69D]';
+  if (value >= 55) return 'text-[#8F5A0C] dark:text-[#E9B44C]';
+  return 'text-[#B83824] dark:text-[#E57A61]';
 }
 
 export function VisualRing({
@@ -61,7 +61,9 @@ export function VisualRing({
             strokeWidth="1"
             strokeDasharray="3 6"
             className={`${
-              value === null ? 'stroke-[#38C693]/25' : getScoreStrokeClass(value)
+              value === null
+                ? 'stroke-[#1F5E43]/25 dark:stroke-[#38C693]/25'
+                : getScoreStrokeClass(value)
             } vigilys-halo-breathe`}
             style={{ opacity: value === null ? 0.35 : 0.28 }}
           />
@@ -72,7 +74,7 @@ export function VisualRing({
           r={radius}
           fill="none"
           strokeWidth={strokeWidth}
-          className="stroke-[#24211D]"
+          className="stroke-[#E7E1D6] dark:stroke-[#24211D]"
         />
         {value !== null && (
           <circle
@@ -95,13 +97,17 @@ export function VisualRing({
           <span
             className={`font-display tabular-nums leading-none ${
               size >= 140 ? 'text-5xl font-medium' : size >= 90 ? 'text-2xl font-medium' : 'text-sm font-semibold'
-            } ${value === null ? 'text-[#6E685F]' : 'text-[#F2EFE9]'}`}
+            } ${
+              value === null
+                ? 'text-[#5C554D] dark:text-[#A39B8F]'
+                : 'text-[#1F1D1A] dark:text-[#F2EFE9]'
+            }`}
           >
             {value === null ? '—' : value}
           </span>
         )}
         {sublabel && (
-          <span className="text-[11px] font-medium text-[#8E877C] mt-1">
+          <span className="text-[11px] font-medium text-[#5C554D] dark:text-[#A39B8F] mt-1">
             {sublabel}
           </span>
         )}
@@ -115,11 +121,11 @@ export function VisualRing({
         type="button"
         onClick={onClick}
         aria-label={ariaLabel || label}
-        className="group flex flex-col items-center gap-2 p-3 rounded-2xl hover:bg-[#191815] transition-all duration-200 hover:scale-[1.03] active:scale-[0.98] cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#38C693]"
+        className="group flex flex-col items-center gap-2 p-3 rounded-2xl hover:bg-[#FAF8F4] dark:hover:bg-[#191815] transition-all duration-200 hover:scale-[1.03] active:scale-[0.98] cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1F5E43] dark:focus-visible:ring-[#38C693]"
       >
         {ring}
         {label && (
-          <span className="text-xs font-medium text-[#CFC8BC] group-hover:text-white whitespace-nowrap transition-colors">
+          <span className="text-xs font-medium text-[#4D473F] dark:text-[#CFC8BC] group-hover:text-[#1F1D1A] dark:group-hover:text-white whitespace-nowrap transition-colors">
             {label}
           </span>
         )}
