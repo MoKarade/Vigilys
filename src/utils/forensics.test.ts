@@ -7,6 +7,7 @@ import {
   buildBrokerDeepScan,
   evaluateDnsRecords,
   generatePasswordRotationBatch,
+  inspectEmailDomainSecurity,
 } from './forensics';
 
 test('buildAlertForensics returns structured who/when/why/data dossier for password leak', () => {
@@ -50,6 +51,25 @@ test('evaluateDnsRecords distinguishes hardened DMARC reject vs missing DMARC', 
   assert.equal(weak.hasSpf, false);
   assert.equal(weak.hasDmarc, false);
   assert.equal(weak.findings.length, 2);
+});
+
+test('inspectEmailDomainSecurity sets dnsCheckedLive=true when DoH HTTP succeeds even with empty SPF and DMARC', async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async () =>
+    new Response(JSON.stringify({ Status: 0, Answer: [] }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/dns-json' },
+    })) as typeof fetch;
+
+  try {
+    const res = await inspectEmailDomainSecurity('user@no-spf-dmarc.example');
+    assert.equal(res.dnsCheckedLive, true);
+    assert.equal(res.hasSpf, false);
+    assert.equal(res.hasDmarc, false);
+    assert.equal(res.findings.length, 2);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });
 
 test('buildBrokerDeepScan returns empty when nothing is shared and maps brokers when connected', () => {

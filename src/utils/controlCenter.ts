@@ -1,8 +1,9 @@
 /**
- * Unified Control Center Engine:
- * - Emergency "Mode Silence Radio" kill-switch state & revocation receipts
- * - Unified Permissions Manager (Google scopes, real Browser Permissions API, connected apps)
- * - Connected Devices & Active Sessions Controller (real current browser session + user devices)
+ * Unified Control Center Engine (Suivi manuel & verrouillage local):
+ * - Emergency "Mode Silence Radio" local session lockdown (OAuth/Firebase sign-out + RAM purge)
+ * - Manual Access Tracking for third-party apps & real Browser Permissions API checks
+ * - Connected Devices manual tracking checklist (real current browser session + user-logged devices)
+ *   Note: Third-party services/devices require manual revocation on their official portals.
  */
 
 import { secureRandomId } from './hardening';
@@ -353,7 +354,7 @@ export function createManagedDevice(
     category,
     osLabel: osLabel.trim().slice(0, 40) || 'Appareil',
     browserOrClient: browserOrClient.trim().slice(0, 48) || 'Client',
-    locationHint: 'Enregistré',
+    locationHint: 'Suivi manuel',
     isCurrent: false,
     status: 'active',
     lastActiveAt: new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }),
@@ -437,8 +438,9 @@ export function revokeAllOtherDevices(
 }
 
 /**
- * Pure Radio Silence transformation: revokes all external devices, all app permissions,
- * and computes exact audit metrics.
+ * Pure Radio Silence transformation: marks external devices/apps as closed in the local
+ * manual tracking checklist and records local OAuth/Firebase sign-out metrics.
+ * (Remote revocation on external platforms must be performed manually on their portals.)
  */
 export function applyRadioSilenceToControlState(input: {
   devices: readonly ManagedDeviceSession[];

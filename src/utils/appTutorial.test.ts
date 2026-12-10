@@ -12,6 +12,7 @@ test('APP_TUTORIAL_STEPS provides 4 concise visual-first steps with ultra-short 
     assert.equal(step.stepNumber, idx + 1);
     assert.ok(step.captionFr.length <= 95, 'caption should stay ultra-short and scannable');
     assert.equal(step.highlightsFr.length, 3);
+    assert.equal(/6 pays|relais/i.test(`${step.titleFr} ${step.captionFr}`), false);
   });
 
   const sections = new Set(APP_TUTORIAL_STEPS.map((s) => s.targetSection));

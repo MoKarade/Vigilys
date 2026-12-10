@@ -348,10 +348,10 @@ export function evaluateDnsRecords(
   };
 }
 
-async function queryDohTxt(hostname: string): Promise<string[]> {
+async function queryDohTxt(hostname: string): Promise<{ ok: boolean; records: string[] }> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 3200);
   try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 3200);
     const res = await fetch(
       `https://cloudflare-dns.com/dns-query?name=${encodeURIComponent(hostname)}&type=TXT`,
       {
@@ -359,19 +359,21 @@ async function queryDohTxt(hostname: string): Promise<string[]> {
         signal: controller.signal,
       }
     );
-    clearTimeout(timer);
-    if (!res.ok) return [];
+    if (!res.ok) return { ok: false, records: [] };
     const data = (await res.json()) as { Answer?: Array<{ data?: string }> };
-    return (data.Answer || [])
+    const records = (data.Answer || [])
       .map((a) => (a.data || '').replace(/^"|"$/g, ''))
       .filter(Boolean);
+    return { ok: true, records };
   } catch {
-    return [];
+    return { ok: false, records: [] };
+  } finally {
+    clearTimeout(timer);
   }
 }
 
 /**
- * Live Dark Web & Email Domain Forensics strictly for user-shared email identifiers.
+ * Live Email Domain DNS Inspection (SPF / DMARC via DoH) strictly for user-shared email identifiers.
  */
 export async function inspectEmailDomainSecurity(
   identifier: string
@@ -392,18 +394,19 @@ export async function inspectEmailDomainSecurity(
     };
   }
 
-  const [spfRecords, dmarcRecords] = await Promise.all([
+  const [spfRes, dmarcRes] = await Promise.all([
     queryDohTxt(domain),
     queryDohTxt(`_dmarc.${domain}`),
   ]);
 
-  const dnsCheckedLive = spfRecords.length > 0 || dmarcRecords.length > 0;
-  return evaluateDnsRecords(clean, domain, spfRecords, dmarcRecords, dnsCheckedLive);
+  const dnsCheckedLive = spfRes.ok || dmarcRes.ok;
+  return evaluateDnsRecords(clean, domain, spfRes.records, dmarcRes.records, dnsCheckedLive);
 }
 
 /**
- * Maps real connected sources (emails, services, Google Workspace) to relevant
- * data broker exposure risks — returns [] when the user hasn't shared anything yet.
+ * Curated local data-broker directory suggestions based on user-shared sources
+ * (emails, services, Google Workspace) — NOT a live dark-web or broker database scan.
+ * Returns [] when the user hasn't shared any source yet.
  */
 export function buildBrokerDeepScan(
   profile: UserSecurityProfile,
@@ -423,17 +426,17 @@ export function buildBrokerDeepScan(
     profile.monitoredIdentifiers[0] ||
     profile.email ||
     services[0]?.accountEmail ||
-    'Compte connecté';
+    'Source déclarée';
   const hasSocial = services.some((s) =>
     ['instagram', 'linkedin', 'facebook', 'x', 'tiktok'].includes(s.name.toLowerCase())
   );
 
   const reasonsByBroker: Record<string, string> = {
-    Acxiom: 'Recoupement marketing d’adresses email et profils consommateurs',
-    Criteo: 'Reciblage publicitaire inter-sites via cookies et identifiants',
-    Spokeo: 'Agrégation d’annuaires publics et profils sociaux',
-    'Oracle BlueKai': 'Profilage comportemental via empreinte navigateur et email haché',
-    LiveRamp: 'Correspondance d’identité publicitaire (Identity Graph) sur email',
+    Acxiom: 'Suggestion du répertoire · recoupement marketing d’adresses email et profils consommateurs',
+    Criteo: 'Suggestion du répertoire · reciblage publicitaire inter-sites via cookies et identifiants',
+    Spokeo: 'Suggestion du répertoire · agrégation d’annuaires publics et profils sociaux',
+    'Oracle BlueKai': 'Suggestion du répertoire · profilage comportemental via empreinte navigateur et email haché',
+    LiveRamp: 'Suggestion du répertoire · correspondance d’identité publicitaire sur email',
   };
 
   const matches: BrokerExposureMatch[] = [];

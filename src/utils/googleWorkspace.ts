@@ -92,9 +92,12 @@ async function fetchGoogleJson<T>(
   url: string,
   accessToken: string
 ): Promise<{ ok: boolean; status: number; data?: T }> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 12_000);
   try {
     const res = await fetch(url, {
       headers: { Authorization: `Bearer ${accessToken}` },
+      signal: controller.signal,
     });
     if (!res.ok) {
       return { ok: false, status: res.status };
@@ -103,6 +106,8 @@ async function fetchGoogleJson<T>(
     return { ok: true, status: res.status, data };
   } catch {
     return { ok: false, status: 0 };
+  } finally {
+    clearTimeout(timer);
   }
 }
 

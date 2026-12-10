@@ -171,12 +171,12 @@ function computePhaseScore(phases: AttackPhaseResult[]): {
 
   const estimatedTimeToCompromiseFr =
     overallVerdict === 'blocked' && resilienceScore >= 95
-      ? 'Attaque neutralisée (> 100 ans)'
+      ? 'Protections actives · risque faible'
       : resilienceScore >= 75
-        ? 'Résistance élevée (plusieurs semaines)'
+        ? 'Résistance élevée · vérifications mineures'
         : resilienceScore >= 50
-          ? 'Risque modéré (quelques heures)'
-          : 'Exposition critique (< 15 minutes)';
+          ? 'Risque modéré · actions recommandées'
+          : 'Exposition critique · action recommandée';
 
   return {
     resilienceScore,

@@ -1,6 +1,6 @@
 /**
  * Real-Life Crisis Response Playbooks, Deterministic Next-Priority Engine,
- * and SHA-256 Signed Forensic Incident Report Builder.
+ * and SHA-256 Informative Incident Report Builder.
  */
 
 import type { NavSection, SecuritySummary, ToolTab } from '../types/security';
@@ -55,7 +55,7 @@ export const CRISIS_PLAYBOOKS: CrisisPlaybook[] = [
         id: 'stolen_silence',
         windowLabel: '0–1 min',
         title: 'Activer le Mode Silence Radio Vigilys',
-        guidance: 'Coupe instantanément les connexions externes et révoque les jetons actifs en 1 clic.',
+        guidance: 'Ferme votre session locale Google/Firebase et purge les secrets en mémoire sur cet appareil.',
         actionLabel: 'Activer Silence Radio',
         actionKind: 'radio_silence',
       },
@@ -71,9 +71,9 @@ export const CRISIS_PLAYBOOKS: CrisisPlaybook[] = [
       {
         id: 'stolen_revoke',
         windowLabel: '3–5 min',
-        title: 'Révoquer l’appareil et ses autorisations',
-        guidance: 'Expulsez l’appareil volé et vérifiez les accès Gmail, Drive et apps tierces.',
-        actionLabel: 'Ouvrir Centre de contrôle',
+        title: 'Suivi manuel : révoquer l’appareil sur vos comptes',
+        guidance: 'Ouvrez les portails officiels (Google, Apple, GitHub) pour expulser l’appareil et notez-le dans votre suivi.',
+        actionLabel: 'Ouvrir Suivi des accès',
         actionKind: 'open_control',
       },
       {
@@ -139,17 +139,17 @@ export const CRISIS_PLAYBOOKS: CrisisPlaybook[] = [
       {
         id: 'takeover_silence',
         windowLabel: '0–1 min',
-        title: 'Isoler vos sessions en urgence',
-        guidance: 'Déclenchez le Mode Silence Radio pour suspendre les jetons actifs.',
+        title: 'Isoler votre session locale en urgence',
+        guidance: 'Déclenchez le Mode Silence Radio pour fermer la session locale et purger la mémoire.',
         actionLabel: 'Activer Silence Radio',
         actionKind: 'radio_silence',
       },
       {
         id: 'takeover_control',
         windowLabel: '1–4 min',
-        title: 'Couper les apps tierces et prouver la reprise via Gmail',
-        guidance: 'Révoquez les autorisations suspectes et vérifiez les reçus officiels de sécurité.',
-        actionLabel: 'Révoquer & Prouver',
+        title: 'Suivi manuel des apps tierces & preuve Gmail',
+        guidance: 'Coupez les autorisations suspectes sur les portails officiels et vérifiez vos reçus Gmail.',
+        actionLabel: 'Suivi & Preuves Gmail',
         actionKind: 'open_control',
       },
       {
@@ -177,7 +177,7 @@ export const CRISIS_PLAYBOOKS: CrisisPlaybook[] = [
     title: 'Déplacement, hôtel, aéroport ou passage de frontière',
     urgencyLabel: 'Préventif · Blindage terrain',
     reassurance:
-      'Activez le Mode Voyage et votre tunnel VPN maison avant de vous connecter à un Wi-Fi inconnu.',
+      'Activez le Mode Voyage et préparez votre configuration WireGuard personnelle avant de vous connecter à un Wi-Fi inconnu.',
     steps: [
       {
         id: 'travel_mode',
@@ -190,9 +190,9 @@ export const CRISIS_PLAYBOOKS: CrisisPlaybook[] = [
       {
         id: 'travel_vpn',
         windowLabel: '1–3 min',
-        title: 'Basculer sur votre VPN Maison WireGuard',
-        guidance: 'Chiffrez 100 % de votre trafic sur les réseaux Wi-Fi d’hôtel, café ou aéroport.',
-        actionLabel: 'Ouvrir VPN Maison',
+        title: 'Configurer votre propre VPN WireGuard',
+        guidance: 'Générez une configuration WireGuard à importer sur votre serveur ou routeur personnel.',
+        actionLabel: 'Ouvrir Configurateur VPN',
         actionKind: 'open_vpn',
       },
       {
@@ -232,9 +232,9 @@ export const CRISIS_PLAYBOOKS: CrisisPlaybook[] = [
       {
         id: 'recovery_control',
         windowLabel: 'Étape 3',
-        title: 'Révoquer l’ancien appareil perdu ou cassé',
-        guidance: 'Nettoyez vos sessions actives afin de repartir sur un environnement sain.',
-        actionLabel: 'Nettoyer mes appareils',
+        title: 'Suivi manuel : retirer l’ancien appareil',
+        guidance: 'Supprimez l’ancien appareil depuis vos comptes officiels et mettez à jour votre suivi.',
+        actionLabel: 'Mettre à jour mon suivi',
         actionKind: 'open_control',
       },
     ],
@@ -295,7 +295,7 @@ export function computeNextPriorityAction(input: {
       urgency: 'critical',
       kicker: 'Priorité n°1 · Mots de passe',
       title: `${input.summary.weakOrReusedPasswords} mot${input.summary.weakOrReusedPasswords > 1 ? 's' : ''} de passe faible${input.summary.weakOrReusedPasswords > 1 ? 's' : ''} ou réutilisé${input.summary.weakOrReusedPasswords > 1 ? 's' : ''}`,
-      detail: 'Régénérez-les en 1 clic et enregistrez-les directement dans Google Password Manager.',
+      detail: 'Générez de nouveaux mots de passe localement puis mettez-les à jour sur chaque compte concerné.',
       ctaLabel: 'Renforcer mes clés',
       targetSection: 'connect',
     };
@@ -372,8 +372,8 @@ export interface IncidentLogEntry {
 }
 
 /**
- * Generates a structured, timestamped French forensic incident report
- * with a real SHA-256 integrity seal suitable for banks, insurers, or police complaints.
+ * Generates a structured, timestamped French incident checklist report
+ * with an informative SHA-256 integrity hash (local verification only, not a qualified legal signature).
  */
 export async function buildSignedIncidentReport(params: {
   playbook: CrisisPlaybook;
@@ -403,7 +403,7 @@ export async function buildSignedIncidentReport(params: {
       : ['- Aucune action horodatée enregistrée dans la session.'];
 
   const body = `====================================================================
-VIGILYS — RAPPORT D'INCIDENT HORODATÉ (PREUVE BANQUE / ASSURANCE / PLAINTE)
+VIGILYS — RAPPORT D'INCIDENT HORODATÉ (AIDE-MÉMOIRE DÉCLARATIF)
 ====================================================================
 
 Date d’émission (UTC)   : ${iso}
@@ -435,10 +435,10 @@ ${timelineLines.join('\n')}
 
   const reportText = `${body}
 --------------------------------------------------------------------
-4. SCELLEMENT D’INTÉGRITÉ CRYPTOGRAPHIQUE (SHA-256)
+4. EMPREINTE SHA-256 INFORMATIVE
 --------------------------------------------------------------------
 SHA-256 : ${sha256Hex}
-Vérification : toute altération d’un seul caractère de ce rapport modifie cette empreinte.
+Vérification locale : toute modification de ce texte modifie cette empreinte SHA-256 informative (sans valeur de signature légale qualifiée).
 `;
 
   return { reportText, sha256Hex };

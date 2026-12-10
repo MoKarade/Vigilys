@@ -119,11 +119,38 @@ export const KNOWN_PLATFORM_SENDERS: PlatformSenderProfile[] = [
   },
 ];
 
+function escapeRegex(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
 export function resolvePlatformSenderProfile(serviceName: string): PlatformSenderProfile {
   const lower = serviceName.trim().toLowerCase();
-  const match = KNOWN_PLATFORM_SENDERS.find(
-    (p) => lower.includes(p.key) || p.displayName.toLowerCase().includes(lower)
-  );
+  if (!lower) {
+    return {
+      key: 'service',
+      displayName: 'Service',
+      senderDomains: ['security'],
+      securityUrl: 'https://myaccount.google.com/security',
+    };
+  }
+
+  const tokens = lower.split(/[^a-z0-9]+/).filter(Boolean);
+  const match = KNOWN_PLATFORM_SENDERS.find((p) => {
+    if (lower === p.key || lower === p.displayName.toLowerCase()) return true;
+    if (tokens.includes(p.key)) return true;
+    const displayTokens = p.displayName
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+      .filter(Boolean);
+    if (displayTokens.some((w) => tokens.includes(w))) return true;
+    return p.senderDomains.some((domain) => {
+      const d = domain.toLowerCase();
+      const domainRe = new RegExp(`(?:^|[^a-z0-9.-])${escapeRegex(d)}(?:$|[^a-z0-9.-])`);
+      if (domainRe.test(lower)) return true;
+      const primaryLabel = d.split('.')[0];
+      return primaryLabel.length >= 2 && tokens.includes(primaryLabel);
+    });
+  });
   if (match) return match;
 
   const slug = lower.replace(/[^a-z0-9]/g, '');
@@ -153,6 +180,9 @@ export function buildGmailSecurityProofQuery(serviceName: string): {
   };
 }
 
+const NEGATED_2FA_RE =
+  /(?:^|[^a-zA-Z0-9À-ÿ])(disabled|désactivée?|removed|turned off|deactivated|supprimée?)(?:$|[^a-zA-Z0-9À-ÿ])/i;
+
 export function classifySecurityReceiptText(subject: string, snippet = ''): SecurityProofType[] {
   const text = `${subject} ${snippet}`.toLowerCase();
   const types = new Set<SecurityProofType>();
@@ -160,7 +190,8 @@ export function classifySecurityReceiptText(subject: string, snippet = ''): Secu
   if (
     /two-factor|2fa|double facteur|authentification à deux facteurs|authenticator|passkey|clé d'accès|security key|clé de sécurité|vérification en deux étapes/.test(
       text
-    )
+    ) &&
+    !NEGATED_2FA_RE.test(text)
   ) {
     types.add('2fa_enabled');
   }
@@ -196,6 +227,20 @@ export const PROOF_TYPE_LABELS_FR: Record<SecurityProofType, string> = {
   login_alert: 'Alerte de connexion tracée',
 };
 
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit = {},
+  timeoutMs = 10_000
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function verifyExternalAccountSecurityViaGmail(
   accessToken: string,
   serviceName: string
@@ -208,7 +253,7 @@ export async function verifyExternalAccountSecurityViaGmail(
   const checkedAtIso = new Date().toISOString();
 
   try {
-    const listRes = await fetch(
+    const listRes = await fetchWithTimeout(
       `https://gmail.googleapis.com/gmail/v1/users/me/messages?q=${encodeURIComponent(query)}&maxResults=6`,
       {
         headers: { Authorization: `Bearer ${accessToken}` },
@@ -278,7 +323,7 @@ export async function verifyExternalAccountSecurityViaGmail(
 
     const details = await Promise.all(
       messageIds.map(async (id) => {
-        const res = await fetch(
+        const res = await fetchWithTimeout(
           `https://gmail.googleapis.com/gmail/v1/users/me/messages/${encodeURIComponent(id)}?format=metadata&metadataHeaders=Subject&metadataHeaders=From&metadataHeaders=Date`,
           { headers: { Authorization: `Bearer ${accessToken}` } }
         );

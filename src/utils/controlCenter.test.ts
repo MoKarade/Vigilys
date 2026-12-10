@@ -46,6 +46,7 @@ test('toggleManagedAppPermission and revokeSingleAppAccess enforce granular cont
 test('device capability toggle, app toggle, single revoke, and revokeAllOtherDevices work cleanly', () => {
   const current = detectCurrentBrowserSession('Chrome/125 Windows', 'Win32', 'Europe/Paris');
   const phone = createManagedDevice('iPhone 15', 'phone', 'iOS', 'Safari', ['GitHub', 'Gmail']);
+  assert.equal(phone.locationHint, 'Suivi manuel');
   const laptop = createManagedDevice('MacBook', 'laptop', 'macOS', 'Chrome', ['GitHub']);
 
   const afterCap = toggleDeviceCapability([current, phone, laptop], phone.id, 'vault');

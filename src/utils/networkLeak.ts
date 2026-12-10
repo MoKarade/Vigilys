@@ -67,12 +67,70 @@ export function isPrivateIpv4(ip: string): boolean {
   if (/^192\.168\./.test(clean)) return true;
   if (/^127\./.test(clean)) return true;
   if (/^169\.254\./.test(clean)) return true;
+  const m100 = clean.match(/^100\.(\d{1,3})\./);
+  if (m100) {
+    const second = Number(m100[1]);
+    if (second >= 64 && second <= 127) return true; // CGNAT 100.64.0.0/10
+  }
   const m172 = clean.match(/^172\.(\d{1,3})\./);
   if (m172) {
     const second = Number(m172[1]);
     if (second >= 16 && second <= 31) return true;
   }
   return false;
+}
+
+function parseIpv6Hextets(raw: string): number[] | null {
+  const clean = raw.trim().split('%')[0].toLowerCase();
+  if (!clean.includes(':') || !/^[0-9a-f:]+$/.test(clean)) return null;
+  const halves = clean.split('::');
+  if (halves.length > 2) return null;
+
+  const parseSide = (side: string): number[] | null => {
+    if (!side) return [];
+    const parts = side.split(':');
+    const out: number[] = [];
+    for (const part of parts) {
+      if (!part || part.length > 4) return null;
+      const val = parseInt(part, 16);
+      if (Number.isNaN(val)) return null;
+      out.push(val);
+    }
+    return out;
+  };
+
+  const left = parseSide(halves[0]);
+  if (!left) return null;
+
+  if (halves.length === 1) {
+    return left.length === 8 ? left : null;
+  }
+
+  const right = parseSide(halves[1]);
+  if (!right) return null;
+  const missing = 8 - (left.length + right.length);
+  if (missing < 1) return null;
+  return [...left, ...Array<number>(missing).fill(0), ...right];
+}
+
+function classifyIpv6Candidate(rawIp: string): { mdns: boolean; privateIp?: string; publicIp?: string } {
+  const clean = rawIp.trim().split('%')[0];
+  const h = parseIpv6Hextets(clean);
+  if (!h) return { mdns: false };
+
+  const allZero = h.every((v) => v === 0);
+  if (allZero) return { mdns: false }; // Unspecified ::
+
+  // Multicast ff00::/8
+  if ((h[0] & 0xff00) === 0xff00) return { mdns: false };
+
+  // Global Unicast 2000::/3
+  if ((h[0] & 0xe000) === 0x2000) {
+    return { mdns: false, publicIp: clean };
+  }
+
+  // Loopback (::1), Link-local (fe80::/10), ULA (fc00::/7), or other non-global IPv6
+  return { mdns: false, privateIp: clean };
 }
 
 export function extractIpsFromIceCandidate(candidateStr: string): {
@@ -83,6 +141,22 @@ export function extractIpsFromIceCandidate(candidateStr: string): {
   if (/\.local\b/i.test(candidateStr)) {
     return { mdns: true };
   }
+
+  // Standard SDP candidate format: candidate:<foundation> <comp> <proto> <prio> <addr> <port> typ <type>
+  const tokens = candidateStr.trim().split(/\s+/);
+  const candidateAddr = tokens[0]?.startsWith('candidate:') && tokens.length >= 6 ? tokens[4] : null;
+  if (candidateAddr) {
+    if (/^(?:25[0-5]|2[0-4]\d|1?\d?\d)(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3}$/.test(candidateAddr)) {
+      if (candidateAddr === '0.0.0.0') return { mdns: false };
+      return isPrivateIpv4(candidateAddr)
+        ? { mdns: false, privateIp: candidateAddr }
+        : { mdns: false, publicIp: candidateAddr };
+    }
+    if (candidateAddr.includes(':')) {
+      return classifyIpv6Candidate(candidateAddr);
+    }
+  }
+
   const ipv4Match = candidateStr.match(
     /\b((?:25[0-5]|2[0-4]\d|1?\d?\d)(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3})\b/
   );
@@ -91,6 +165,15 @@ export function extractIpsFromIceCandidate(candidateStr: string): {
     if (ip === '0.0.0.0') return { mdns: false };
     return isPrivateIpv4(ip) ? { mdns: false, privateIp: ip } : { mdns: false, publicIp: ip };
   }
+
+  const ipv6Tokens = candidateStr.match(/[0-9a-fA-F:]{2,}(?:%[a-zA-Z0-9_.-]+)?/g) || [];
+  for (const token of ipv6Tokens) {
+    if (token.includes(':')) {
+      const res = classifyIpv6Candidate(token);
+      if (res.publicIp || res.privateIp) return res;
+    }
+  }
+
   return { mdns: false };
 }
 
@@ -158,8 +241,8 @@ export function evaluateNetworkAnonymity(
     dnsLeakStatus = 'Protégé (DoH + DNSSEC)';
     findings.push({
       id: 'dns-doh-ok',
-      label: 'Résolution DNS-over-HTTPS & DNSSEC vérifiée',
-      detail: `Cloudflare (${clientDoh.cloudflareLatencyMs ?? server.cloudflareLatencyMs ?? '—'} ms) et Google (${clientDoh.googleLatencyMs ?? server.googleLatencyMs ?? '—'} ms) valident la signature DNSSEC.`,
+      label: 'Serveurs DoH joignables (Cloudflare / Google)',
+      detail: `Cloudflare (${clientDoh.cloudflareLatencyMs ?? server.cloudflareLatencyMs ?? '—'} ms) et Google (${clientDoh.googleLatencyMs ?? server.googleLatencyMs ?? '—'} ms) répondent en DoH avec drapeau DNSSEC. Ce test navigateur ne vérifie pas le chiffrement du DNS système de l’OS.`,
       severity: 'safe',
     });
   } else if (clientDoh.cloudflareOk || clientDoh.googleOk || server.dnssecCloudflareValid) {
@@ -167,8 +250,8 @@ export function evaluateNetworkAnonymity(
     score -= 14;
     findings.push({
       id: 'dns-partial',
-      label: 'Un résolveur DoH bloqué ou non vérifié',
-      detail: 'Vérifiez que votre réseau autorise DNS-over-HTTPS (DoH) pour éviter l’écoute DNS FAI.',
+      label: 'Un serveur DoH injoignable ou sans validation DNSSEC',
+      detail: 'Un seul des résolveurs DoH testés (Cloudflare / Google) a répondu avec DNSSEC depuis le navigateur.',
       severity: 'medium',
     });
   } else {
@@ -176,8 +259,8 @@ export function evaluateNetworkAnonymity(
     score -= 28;
     findings.push({
       id: 'dns-fail',
-      label: 'Résolveurs DoH chiffrés inaccessibles',
-      detail: 'Votre connexion ne parvient pas à joindre les résolveurs chiffrés DoH — risque de fuite DNS en clair.',
+      label: 'Serveurs DoH injoignables (Cloudflare / Google)',
+      detail: 'Le navigateur ne parvient pas à joindre les résolveurs DoH testés (blocage réseau ou filtrage).',
       severity: 'high',
     });
   }
@@ -315,8 +398,10 @@ export async function runClientDohProbe(): Promise<ClientDohProbe> {
     headers?: Record<string, string>
   ): Promise<{ ok: boolean; ad: boolean; latencyMs: number | null; txt?: string }> => {
     const t0 = performance.now();
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
     try {
-      const res = await fetch(url, { headers, cache: 'no-store' });
+      const res = await fetch(url, { headers, cache: 'no-store', signal: controller.signal });
       const latencyMs = Math.round(performance.now() - t0);
       if (!res.ok) return { ok: false, ad: false, latencyMs };
       const data = (await res.json()) as {
@@ -333,6 +418,8 @@ export async function runClientDohProbe(): Promise<ClientDohProbe> {
       return { ok: true, ad: Boolean(data.AD), latencyMs, txt: cleanIpTxt };
     } catch {
       return { ok: false, ad: false, latencyMs: null };
+    } finally {
+      clearTimeout(timer);
     }
   };
 

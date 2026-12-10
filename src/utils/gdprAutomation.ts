@@ -280,6 +280,20 @@ export function mapReplyStatusToBrokerStatus(
   return current;
 }
 
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit = {},
+  timeoutMs = 12_000
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /**
  * Sends a real GDPR email via the user's connected Gmail API (requires gmail.send OAuth token).
  */
@@ -288,7 +302,7 @@ export async function sendGdprEmailViaGmail(
   rawMimeBase64Url: string
 ): Promise<{ ok: boolean; id?: string; threadId?: string; status: number; error?: string }> {
   try {
-    const res = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/messages/send', {
+    const res = await fetchWithTimeout('https://gmail.googleapis.com/gmail/v1/users/me/messages/send', {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${accessToken}`,
@@ -341,7 +355,7 @@ export async function checkBrokerGmailReplies(
 
   try {
     const query = encodeURIComponent(`from:${cleanDomain} (GDPR OR RGPD OR privacy OR erasure OR opt-out OR suppression)`);
-    const listRes = await fetch(
+    const listRes = await fetchWithTimeout(
       `https://gmail.googleapis.com/gmail/v1/users/me/messages?q=${query}&maxResults=5`,
       {
         headers: { Authorization: `Bearer ${accessToken}` },
@@ -364,7 +378,7 @@ export async function checkBrokerGmailReplies(
     let bestSnippet = '';
 
     for (const m of msgs.slice(0, 3)) {
-      const msgRes = await fetch(
+      const msgRes = await fetchWithTimeout(
         `https://gmail.googleapis.com/gmail/v1/users/me/messages/${encodeURIComponent(m.id)}?format=metadata&metadataHeaders=Subject`,
         {
           headers: { Authorization: `Bearer ${accessToken}` },
