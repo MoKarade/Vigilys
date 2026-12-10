@@ -79,7 +79,17 @@ export function JournalView({ onNavigate }: JournalViewProps) {
     [alerts]
   );
 
-  const canUseAiTriage = Boolean(isCloudConnected && serverCapabilities?.geminiConfigured);
+  const canUseAiTriage = Boolean(
+    isCloudConnected &&
+      serverCapabilities?.geminiConfigured &&
+      serverCapabilities?.aiAccessGranted !== false
+  );
+  const aiRestrictedToOwner = Boolean(
+    isCloudConnected &&
+      serverCapabilities?.geminiConfigured &&
+      serverCapabilities?.aiOwnerRestricted &&
+      serverCapabilities?.aiAccessGranted === false
+  );
 
   const handleTabKeyDown = (
     event: React.KeyboardEvent<HTMLButtonElement>,
@@ -514,9 +524,11 @@ export function JournalView({ onNavigate }: JournalViewProps) {
                             title={
                               !isCloudConnected
                                 ? 'Connexion Google requise pour l’analyse IA'
-                                : !serverCapabilities?.geminiConfigured
-                                  ? 'Clé Gemini non configurée sur le serveur'
-                                  : 'Analyser cette alerte avec Gemini'
+                                : aiRestrictedToOwner
+                                  ? 'Les analyses IA avancées sont réservées au propriétaire de cette instance'
+                                  : !serverCapabilities?.geminiConfigured
+                                    ? 'Clé Gemini non configurée sur le serveur'
+                                    : 'Analyser cette alerte avec Gemini'
                             }
                             className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-medium border border-[var(--border-strong)] text-[var(--text-secondary)] hover:border-[var(--accent)] cursor-pointer disabled:opacity-50"
                           >

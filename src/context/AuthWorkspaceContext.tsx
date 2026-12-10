@@ -319,7 +319,7 @@ export interface AuthWorkspaceContextValue {
 const AuthWorkspaceContext = createContext<AuthWorkspaceContextValue | null>(null);
 
 export function AuthWorkspaceProvider({ children }: { children: React.ReactNode }) {
-  const { theme, setThemeMode, pushToast } = useToastUi();
+  const { theme, setThemeMode, pushToast, refreshServerCapabilities } = useToastUi();
   const {
     hardwareKeys,
     vaultSessionPassphrase,
@@ -487,9 +487,10 @@ export function AuthWorkspaceProvider({ children }: { children: React.ReactNode 
     const unsub = onAuthStateChanged(auth, (firebaseUser) => {
       setUser(firebaseUser);
       setAuthReady(true);
+      void refreshServerCapabilities();
     });
     return unsub;
-  }, []);
+  }, [refreshServerCapabilities]);
 
   const patchProfileCloud = useCallback(
     async (patch: Partial<UserSecurityProfile>) => {

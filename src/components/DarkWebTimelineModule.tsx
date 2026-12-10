@@ -105,7 +105,17 @@ export function DarkWebTimelineModule() {
     pushToast,
   } = useSecurity();
 
-  const canUseGeminiAi = Boolean(isCloudConnected && serverCapabilities?.geminiConfigured);
+  const canUseGeminiAi = Boolean(
+    isCloudConnected &&
+      serverCapabilities?.geminiConfigured &&
+      serverCapabilities?.aiAccessGranted !== false
+  );
+  const aiRestrictedToOwner = Boolean(
+    isCloudConnected &&
+      serverCapabilities?.geminiConfigured &&
+      serverCapabilities?.aiOwnerRestricted &&
+      serverCapabilities?.aiAccessGranted === false
+  );
 
   const [newEmail, setNewEmail] = useState('');
   const [selectedEmail, setSelectedEmail] = useState<string>('all');
@@ -577,7 +587,9 @@ export function DarkWebTimelineModule() {
             <span>
               {!isCloudConnected
                 ? 'La recherche OSINT approfondie par IA (Gemini Deep Research) et le triage IA nécessitent une connexion Google vérifiée. La vérification directe des fuites publiques (XposedOrNot) et l’audit DNS restent disponibles.'
-                : 'Le serveur n’a pas de clé GEMINI_API_KEY configurée : la recherche OSINT approfondie par IA est désactivée. La vérification directe XposedOrNot et l’audit DNS fonctionnent normalement.'}
+                : aiRestrictedToOwner
+                  ? 'Les analyses IA avancées (Gemini Deep Research et triage IA) sont réservées au propriétaire de cette instance. La vérification directe XposedOrNot et l’audit DNS restent disponibles pour tous.'
+                  : 'Le serveur n’a pas de clé GEMINI_API_KEY configurée : la recherche OSINT approfondie par IA est désactivée. La vérification directe XposedOrNot et l’audit DNS fonctionnent normalement.'}
             </span>
           </div>
         )}

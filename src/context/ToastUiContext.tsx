@@ -21,6 +21,8 @@ export interface LiveToast {
 export interface ServerCapabilities {
   geminiConfigured: boolean;
   firebaseAuthConfigured: boolean;
+  aiOwnerRestricted: boolean;
+  aiAccessGranted: boolean;
 }
 
 export interface ToastUiContextValue {
@@ -31,6 +33,7 @@ export interface ToastUiContextValue {
   pushToast: (toast: Omit<LiveToast, 'id'>) => void;
   dismissToast: (id: string) => void;
   serverCapabilities: ServerCapabilities;
+  refreshServerCapabilities: () => Promise<void>;
 }
 
 const ToastUiContext = createContext<ToastUiContextValue | null>(null);
@@ -60,6 +63,8 @@ export function ToastUiProvider({ children }: { children: React.ReactNode }) {
   const [serverCapabilities, setServerCapabilities] = useState<ServerCapabilities>({
     geminiConfigured: false,
     firebaseAuthConfigured: false,
+    aiOwnerRestricted: false,
+    aiAccessGranted: false,
   });
 
   useEffect(() => {
@@ -71,27 +76,29 @@ export function ToastUiProvider({ children }: { children: React.ReactNode }) {
     }
   }, [theme]);
 
-  useEffect(() => {
-    let active = true;
-    void (async () => {
-      const res = await safeApiFetchJson<{
-        ok?: boolean;
-        geminiConfigured?: boolean;
-        firebaseAuthConfigured?: boolean;
-      }>('/api/health', {
-        method: 'GET',
-        requireSession: false,
-      });
-      if (!active || !res.ok || !res.data) return;
-      setServerCapabilities({
-        geminiConfigured: Boolean(res.data.geminiConfigured),
-        firebaseAuthConfigured: Boolean(res.data.firebaseAuthConfigured),
-      });
-    })();
-    return () => {
-      active = false;
-    };
+  const refreshServerCapabilities = useCallback(async () => {
+    const res = await safeApiFetchJson<{
+      ok?: boolean;
+      geminiConfigured?: boolean;
+      firebaseAuthConfigured?: boolean;
+      aiOwnerRestricted?: boolean;
+      aiAccessGranted?: boolean;
+    }>('/api/health', {
+      method: 'GET',
+      requireSession: false,
+    });
+    if (!res.ok || !res.data) return;
+    setServerCapabilities({
+      geminiConfigured: Boolean(res.data.geminiConfigured),
+      firebaseAuthConfigured: Boolean(res.data.firebaseAuthConfigured),
+      aiOwnerRestricted: Boolean(res.data.aiOwnerRestricted),
+      aiAccessGranted: Boolean(res.data.aiAccessGranted),
+    });
   }, []);
+
+  useEffect(() => {
+    void refreshServerCapabilities();
+  }, [refreshServerCapabilities]);
 
   const setThemeMode = useCallback((next: ThemeMode) => {
     setThemeState(next);
@@ -122,8 +129,18 @@ export function ToastUiProvider({ children }: { children: React.ReactNode }) {
       pushToast,
       dismissToast,
       serverCapabilities,
+      refreshServerCapabilities,
     }),
-    [theme, setThemeMode, toggleTheme, toasts, pushToast, dismissToast, serverCapabilities]
+    [
+      theme,
+      setThemeMode,
+      toggleTheme,
+      toasts,
+      pushToast,
+      dismissToast,
+      serverCapabilities,
+      refreshServerCapabilities,
+    ]
   );
 
   return <ToastUiContext.Provider value={value}>{children}</ToastUiContext.Provider>;

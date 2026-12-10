@@ -75,6 +75,52 @@ function getFirebaseProjectId(): string | null {
 
 interface AuthenticatedRequest extends express.Request {
   firebaseUid?: string;
+  firebaseEmail?: string;
+}
+
+const ALLOWED_AI_EMAILS = new Set(
+  String(process.env.GEMINI_ALLOWED_EMAILS || '')
+    .split(',')
+    .map((e) => e.trim().toLowerCase())
+    .filter(Boolean)
+);
+
+async function verifyFirebaseBearerToken(
+  authHeader: string | undefined
+): Promise<{ ok: true; uid: string; email: string } | { ok: false; status: number; error: string }> {
+  const projectId = getFirebaseProjectId();
+  if (!projectId) {
+    return {
+      ok: false,
+      status: 503,
+      error: 'Authentification Firebase non configurée sur le serveur (FIREBASE_PROJECT_ID manquant).',
+    };
+  }
+
+  const match = /^Bearer\s+(.+)$/i.exec(String(authHeader || '').trim());
+  const idToken = match?.[1]?.trim();
+  if (!idToken) {
+    return { ok: false, status: 401, error: 'Authentification requise (jeton Bearer manquant).' };
+  }
+
+  try {
+    const { payload } = await jwtVerify(idToken, FIREBASE_JWKS, {
+      issuer: `https://securetoken.google.com/${projectId}`,
+      audience: projectId,
+    });
+    const uid = typeof payload.sub === 'string' ? payload.sub.trim() : '';
+    const email = typeof payload.email === 'string' ? payload.email.trim().toLowerCase() : '';
+    if (!uid || payload.email_verified !== true) {
+      return {
+        ok: false,
+        status: 401,
+        error: 'Compte authentifié avec adresse e-mail vérifiée requis.',
+      };
+    }
+    return { ok: true, uid, email };
+  } catch {
+    return { ok: false, status: 401, error: 'Jeton d’authentification invalide ou expiré.' };
+  }
 }
 
 // ============================================================================
@@ -154,45 +200,28 @@ function createUidQuotaLimiter(bucketName: string, maxRequests: number, windowMs
   };
 }
 
-async function requireVerifiedFirebaseUser(
-  req: express.Request,
-  res: express.Response,
-  next: express.NextFunction
-) {
-  const projectId = getFirebaseProjectId();
-  if (!projectId) {
-    res.status(503).json({
-      error: 'Authentification Firebase non configurée sur le serveur (FIREBASE_PROJECT_ID manquant).',
-    });
-    return;
-  }
-
-  const authHeader = String(req.headers.authorization || '');
-  const match = /^Bearer\s+(.+)$/i.exec(authHeader.trim());
-  const idToken = match?.[1]?.trim();
-  if (!idToken) {
-    res.status(401).json({ error: 'Authentification requise (jeton Bearer manquant).' });
-    return;
-  }
-
-  try {
-    const { payload } = await jwtVerify(idToken, FIREBASE_JWKS, {
-      issuer: `https://securetoken.google.com/${projectId}`,
-      audience: projectId,
-    });
-    const uid = typeof payload.sub === 'string' ? payload.sub.trim() : '';
-    if (!uid || payload.email_verified !== true) {
-      res.status(401).json({
-        error: 'Compte authentifié avec adresse e-mail vérifiée requis.',
-      });
+function requireVerifiedFirebaseUser(options: { ownerOnly?: boolean } = {}) {
+  return async (req: express.Request, res: express.Response, next: express.NextFunction) => {
+    const verified = await verifyFirebaseBearerToken(req.headers.authorization);
+    if (!verified.ok) {
+      res.status(verified.status).json({ error: verified.error });
       return;
     }
-    (req as AuthenticatedRequest).firebaseUid = uid;
+    if (options.ownerOnly && ALLOWED_AI_EMAILS.size > 0) {
+      if (!verified.email || !ALLOWED_AI_EMAILS.has(verified.email)) {
+        res.status(403).json({
+          error: 'Les analyses IA avancées sont réservées au propriétaire de cette instance.',
+        });
+        return;
+      }
+    }
+    (req as AuthenticatedRequest).firebaseUid = verified.uid;
+    (req as AuthenticatedRequest).firebaseEmail = verified.email;
     next();
-  } catch {
-    res.status(401).json({ error: 'Jeton d’authentification invalide ou expiré.' });
-  }
+  };
 }
+
+const requireAiOwnerUser = requireVerifiedFirebaseUser({ ownerOnly: true });
 
 function getClientIp(req: express.Request): string {
   const xff = req.headers['x-forwarded-for'];
@@ -349,7 +378,7 @@ app.disable('x-powered-by');
 app.set('trust proxy', 1);
 
 const CSP_HEADER =
-  "default-src 'self'; script-src 'self' 'unsafe-inline' https://apis.google.com https://accounts.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https://lh3.googleusercontent.com https://*.googleusercontent.com; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://api.pwnedpasswords.com https://cloudflare-dns.com https://dns.google; frame-src 'self' https://*.firebaseapp.com https://accounts.google.com; object-src 'none'; base-uri 'self'; form-action 'self';";
+  "default-src 'self'; script-src 'self' 'unsafe-inline' https://apis.google.com https://accounts.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https://lh3.googleusercontent.com https://*.googleusercontent.com; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://api.pwnedpasswords.com https://cloudflare-dns.com https://dns.google; frame-src 'self' https://*.firebaseapp.com https://*.web.app https://accounts.google.com; object-src 'none'; base-uri 'self'; form-action 'self';";
 
 // Global Defense-in-Depth Security Headers (iframe-safe: no X-Frame-Options)
 app.use((_req, res, next) => {
@@ -452,7 +481,7 @@ function computeCallerFingerprint(req: express.Request): string {
 app.post(
   '/api/darkweb/deep-research',
   requireHardenedWebSession,
-  requireVerifiedFirebaseUser,
+  requireAiOwnerUser,
   deepResearchLimiter,
   deepResearchUidQuota,
   async (req, res) => {
@@ -560,7 +589,7 @@ Règles strictes d'intégrité :
 app.get(
   '/api/darkweb/deep-research/:id',
   requireHardenedWebSession,
-  requireVerifiedFirebaseUser,
+  requireAiOwnerUser,
   async (req, res) => {
   try {
     const id = sanitizeBoundedString(req.params.id, 160);
@@ -655,7 +684,7 @@ const SEVERITY_LABELS_FR = ['Bruit', 'Faible', 'Modéré', 'Élevé', 'Critique'
 app.post(
   '/api/security/triage',
   requireHardenedWebSession,
-  requireVerifiedFirebaseUser,
+  requireAiOwnerUser,
   aiDecisionUidQuota,
   async (req, res) => {
   try {
@@ -789,7 +818,7 @@ const PHISHING_LABELS_FR = ['Sûr', 'Peu risqué', 'Suspect', 'Très probable', 
 app.post(
   '/api/security/phishing-check',
   requireHardenedWebSession,
-  requireVerifiedFirebaseUser,
+  requireAiOwnerUser,
   aiDecisionUidQuota,
   async (req, res) => {
   try {
@@ -1325,11 +1354,24 @@ app.post('/api/security/site-audit', requireHardenedWebSession, async (req, res)
 });
 
 // Health endpoint for diagnostics
-app.get('/api/health', (_req, res) => {
+app.get('/api/health', async (req, res) => {
+  const geminiConfigured = Boolean(process.env.GEMINI_API_KEY);
+  const firebaseAuthConfigured = Boolean(getFirebaseProjectId());
+  const aiOwnerRestricted = ALLOWED_AI_EMAILS.size > 0;
+
+  let aiAccessGranted = geminiConfigured && !aiOwnerRestricted;
+  if (geminiConfigured && aiOwnerRestricted && req.headers.authorization) {
+    const verified = await verifyFirebaseBearerToken(req.headers.authorization);
+    aiAccessGranted =
+      verified.ok && Boolean(verified.email) && ALLOWED_AI_EMAILS.has(verified.email);
+  }
+
   res.status(200).json({
     ok: true,
-    geminiConfigured: Boolean(process.env.GEMINI_API_KEY),
-    firebaseAuthConfigured: Boolean(getFirebaseProjectId()),
+    geminiConfigured,
+    firebaseAuthConfigured,
+    aiOwnerRestricted,
+    aiAccessGranted,
   });
 });
 

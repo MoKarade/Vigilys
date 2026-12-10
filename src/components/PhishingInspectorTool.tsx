@@ -24,7 +24,17 @@ type InspectorMode = 'phishing' | 'site-audit';
 
 export function PhishingInspectorTool() {
   const { isCloudConnected, serverCapabilities } = useSecurity();
-  const canUseGeminiAi = Boolean(isCloudConnected && serverCapabilities?.geminiConfigured);
+  const canUseGeminiAi = Boolean(
+    isCloudConnected &&
+      serverCapabilities?.geminiConfigured &&
+      serverCapabilities?.aiAccessGranted !== false
+  );
+  const aiRestrictedToOwner = Boolean(
+    isCloudConnected &&
+      serverCapabilities?.geminiConfigured &&
+      serverCapabilities?.aiOwnerRestricted &&
+      serverCapabilities?.aiAccessGranted === false
+  );
 
   const [mode, setMode] = useState<InspectorMode>('phishing');
 
@@ -213,7 +223,9 @@ export function PhishingInspectorTool() {
                 <span>
                   {!isCloudConnected
                     ? 'L’analyse sémantique par IA nécessite une connexion Google vérifiée. L’inspection structurelle locale reste 100 % active hors-ligne.'
-                    : 'Clé GEMINI_API_KEY absente sur le serveur : seule l’inspection structurelle locale est exécutée.'}
+                    : aiRestrictedToOwner
+                      ? 'L’analyse sémantique par IA est réservée au propriétaire de cette instance. L’inspection structurelle locale reste 100 % active pour tous.'
+                      : 'Clé GEMINI_API_KEY absente sur le serveur : seule l’inspection structurelle locale est exécutée.'}
                 </span>
               </div>
             )}
