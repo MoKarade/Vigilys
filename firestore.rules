@@ -1,4 +1,31 @@
 rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model
+// ===============================================================
+//
+// Collection: /users/{userId}
+// Fields: ownerId (string, immutable, == userId), createdAt (timestamp, immutable)
+//
+// Collection: /users/{userId}/private/{docId} (docId == 'profile')
+// Fields: ownerId (immutable), displayName (string <= 100), email (string <= 160),
+//   theme ('light'|'dark'), twoFactorEnabled (bool), twoFactorSecret (string <= 128),
+//   recoveryCodesCount (number 0..10), weeklyDigestEnabled (bool),
+//   realtimeAlertsEnabled (bool), vaultVerifier (string <= 256),
+//   extensionEnabled (bool), extensionRules (map of 6 bools),
+//   extensionAllowlist (list <= 50), extensionBlocklist (list <= 50),
+//   monitoredIdentifiers (list <= 20), createdAt (timestamp, immutable),
+//   updatedAt (timestamp == request.time)
+//
+// Subcollections under /users/{userId}:
+//   - brokers/{brokerId}: BrokerRequest (terminal state: status != 'removed' on update)
+//   - services/{serviceId}: ConnectedService
+//   - alerts/{alertId}: SecurityAlert (terminal state: status != 'resolved' on update)
+//   - socialAudits/{auditId}: SocialPrivacyCheck
+//   - vault/{itemId}: EncryptedVaultItem (cipher == 'AES-256-GCM')
+//
+// ===============================================================
+
 service cloud.firestore {
   match /databases/{database}/documents {
     // Pillar 0: Global default-deny safety net
@@ -33,7 +60,12 @@ service cloud.firestore {
     }
 
     function isStringListBounded(arr, maxLen) {
-      return arr is list && arr.size() <= maxLen && (arr.size() == 0 || (arr[0] is string && arr[0].size() <= 160));
+      return arr is list &&
+        arr.size() <= maxLen &&
+        (arr.size() == 0 || (
+          arr[0] is string && arr[0].size() <= 160 &&
+          arr[arr.size() - 1] is string && arr[arr.size() - 1].size() <= 160
+        ));
     }
 
     // Validation Blueprints
@@ -230,7 +262,7 @@ service cloud.firestore {
           incoming().updatedAt == request.time &&
           hasWorkspace(userId) && (
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'theme', 'weeklyDigestEnabled', 'realtimeAlertsEnabled',
+              'displayName', 'email', 'theme', 'weeklyDigestEnabled', 'realtimeAlertsEnabled',
               'extensionEnabled', 'extensionRules', 'extensionAllowlist',
               'extensionBlocklist', 'monitoredIdentifiers', 'updatedAt'
             ]) ||
@@ -239,9 +271,6 @@ service cloud.firestore {
             ]) ||
             incoming().diff(existing()).affectedKeys().hasOnly([
               'vaultVerifier', 'updatedAt'
-            ]) ||
-            incoming().diff(existing()).affectedKeys().hasOnly([
-              'displayName', 'updatedAt'
             ])
           );
         allow delete: if false;
