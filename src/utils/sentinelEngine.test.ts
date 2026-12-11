@@ -29,10 +29,15 @@ function makeDomain(overrides: Partial<SentinelDomainCheckResult> = {}): Sentine
   };
 }
 
-test('DEFAULT_HUBPERSO_DOMAINS includes all 17 hubperso.com hosts including securite', () => {
+test('DEFAULT_HUBPERSO_DOMAINS includes all 14 active hubperso.com hosts and excludes dead tunnels', () => {
   assert.ok(DEFAULT_HUBPERSO_DOMAINS.includes('securite.hubperso.com'));
   assert.ok(DEFAULT_HUBPERSO_DOMAINS.includes('finance.hubperso.com'));
-  assert.equal(DEFAULT_HUBPERSO_DOMAINS.length, 17);
+  assert.ok(DEFAULT_HUBPERSO_DOMAINS.includes('univers.hubperso.com'));
+  assert.ok(DEFAULT_HUBPERSO_DOMAINS.includes('atelier.hubperso.com'));
+  assert.equal(DEFAULT_HUBPERSO_DOMAINS.includes('hub.hubperso.com'), false);
+  assert.equal(DEFAULT_HUBPERSO_DOMAINS.includes('ia.hubperso.com'), false);
+  assert.equal(DEFAULT_HUBPERSO_DOMAINS.includes('api.hubperso.com'), false);
+  assert.equal(DEFAULT_HUBPERSO_DOMAINS.length, 14);
 });
 
 test('normalizeSentinelDomain strips protocol/path and rejects private targets', () => {
@@ -58,7 +63,7 @@ test('diffSentinelSnapshots emits zero noise when state is unchanged', () => {
   assert.equal(diffSentinelSnapshots(prev, curr).length, 0);
 });
 
-test('diffSentinelSnapshots detects new breaches, HTTPS outage, expiring TLS, grade drop, and DNS drift', () => {
+test('diffSentinelSnapshots detects new breaches, HTTPS outage, expiring TLS, and grade drop while ignoring benign CDN DNS rotation', () => {
   const prev: SentinelSnapshot = {
     runAtIso: '2026-12-09T12:00:00.000Z',
     trigger: 'cron',
@@ -91,8 +96,8 @@ test('diffSentinelSnapshots detects new breaches, HTTPS outage, expiring TLS, gr
   assert.ok(kinds.has('new_breach'));
   assert.ok(kinds.has('grade_drop'));
   assert.ok(kinds.has('tls_expiring'));
-  assert.ok(kinds.has('dns_drift'));
   assert.ok(kinds.has('https_down'));
+  assert.equal(diffs.length, 4);
 
   const alerts = buildSentinelAlerts(diffs, 'uid-1', curr.runAtIso);
   assert.equal(alerts.length, diffs.length);

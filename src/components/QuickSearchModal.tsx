@@ -36,7 +36,7 @@ const STATIC_ENTRIES: SearchEntry[] = [
   {
     id: 'nav_overview',
     label: 'Accueil',
-    subtitle: 'Bilan simple, priorité du moment et vos 17 sites',
+    subtitle: 'Bilan simple, priorité du moment et vos sites web',
     group: 'Navigation',
     section: 'overview',
     icon: Compass,
@@ -78,7 +78,7 @@ const STATIC_ENTRIES: SearchEntry[] = [
   },
   {
     id: 'tool_network',
-    label: 'Mes 17 sites & Wi-Fi',
+    label: 'Mes sites & Wi-Fi',
     subtitle: 'Vérifier si vos sites sont en ligne et votre connexion sûre',
     group: 'Outils',
     section: 'tools',

@@ -22,6 +22,7 @@ import {
 } from '../../utils/networkLeak';
 import { explainAlertInPlainFrench } from '../../utils/plainFrench';
 import { safeApiFetchJson } from '../../utils/safeApi';
+import { DEFAULT_HUBPERSO_DOMAINS } from '../../utils/sentinelEngine';
 import { GoogleSignInButton } from '../GoogleSignInButton';
 import { SentinelDomainsPanel, type SentinelSummary } from '../SentinelDomainsPanel';
 
@@ -45,7 +46,7 @@ export function DashboardView({ onNavigate }: DashboardViewProps) {
   } = useSecurity();
 
   const [sentinelSummary, setSentinelSummary] = useState<SentinelSummary>({
-    total: 17,
+    total: DEFAULT_HUBPERSO_DOMAINS.length,
     okCount: 0,
     issuesCount: 0,
     loading: false,
@@ -140,7 +141,7 @@ export function DashboardView({ onNavigate }: DashboardViewProps) {
                 Votre radar de sécurité automatique
               </h1>
               <p className="text-sm text-[var(--text-secondary)] leading-relaxed">
-                Connectez votre compte Google une seule fois : Vigilys analyse tout seul vos 17 sites web, vos courriels, les fuites connues, Google Drive et votre connexion Internet — tous les jours sans aucune action manuelle.
+                Connectez votre compte Google une seule fois : Vigilys analyse tout seul vos sites web, vos courriels, les fuites connues, Google Drive et votre connexion Internet — tous les jours sans aucune action manuelle.
               </p>
             </div>
             <div className="shrink-0">
@@ -185,7 +186,7 @@ export function DashboardView({ onNavigate }: DashboardViewProps) {
                 <p className="text-sm text-[var(--text-secondary)]">
                   {totalIssues > 0
                     ? 'Vigilys a repéré des éléments ci-dessous et vous explique simplement quoi faire.'
-                    : 'Aucun problème détecté sur vos 17 sites, vos courriels, Google Drive et votre connexion.'}
+                    : 'Aucun problème détecté sur vos sites, vos courriels, Google Drive et votre connexion.'}
                 </p>
 
                 <p className="text-xs text-[var(--text-muted)]">
@@ -253,7 +254,7 @@ export function DashboardView({ onNavigate }: DashboardViewProps) {
                   : `${sentinelSummary.total} sites suivis`}
             </span>
           </div>
-          <p className="text-sm font-semibold text-[var(--text-primary)]">Vos 17 sites web</p>
+          <p className="text-sm font-semibold text-[var(--text-primary)]">Vos sites web</p>
           <p className="text-xs text-[var(--text-muted)] leading-snug">
             Vérifiés automatiquement chaque matin et en direct.
           </p>

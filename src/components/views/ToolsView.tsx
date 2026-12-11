@@ -48,7 +48,7 @@ const DAILY_TOOL_TABS: Array<{
   { id: 'phishing', label: 'Vérifier un lien', icon: Link2 },
   { id: 'vault', label: 'Codes & coffre', icon: Lock },
   { id: 'passwords', label: 'Mots de passe', icon: KeyRound },
-  { id: 'network', label: 'Mes 17 sites', icon: Wifi },
+  { id: 'network', label: 'Mes sites', icon: Wifi },
 ];
 
 const ADVANCED_TOOL_TABS: Array<{

@@ -1687,7 +1687,7 @@ export function AuthWorkspaceProvider({ children }: { children: React.ReactNode 
       // Phase 4: Trigger 24/7 Sentinel sweep on 17 domains when cloud-connected
       if (isCloudConnected && user?.email) {
         pushStage(
-          'Vérification de vos 17 sites web',
+          'Vérification de vos sites web',
           90,
           'Contrôle en direct de l’accessibilité et des certificats de vos sites…'
         );

@@ -164,7 +164,7 @@ export function NetworkAuditTool() {
       >
         {(
           [
-            { id: 'sites', label: 'Mes 17 sites', shortLabel: 'Mes sites', icon: ShieldCheck },
+            { id: 'sites', label: 'Mes sites', shortLabel: 'Mes sites', icon: ShieldCheck },
             { id: 'leak', label: 'Ma connexion internet', shortLabel: 'Connexion', icon: Radar },
             { id: 'vpn', label: 'VPN maison', shortLabel: 'VPN', icon: Lock },
             { id: 'dns', label: 'Vérifier un domaine', shortLabel: 'Domaine', icon: Globe },

@@ -13,10 +13,7 @@ export const DEFAULT_HUBPERSO_DOMAINS: readonly string[] = [
   'emploi.hubperso.com',
   'memoryai.hubperso.com',
   'univers.hubperso.com',
-  'hub.hubperso.com',
-  'ia.hubperso.com',
   'atelier.hubperso.com',
-  'api.hubperso.com',
   'www.hubperso.com',
 ];
 
@@ -64,7 +61,7 @@ export interface SentinelConfig {
 
 export interface SentinelDiffItem {
   id: string;
-  kind: 'new_breach' | 'https_down' | 'tls_expiring' | 'grade_drop' | 'dns_drift';
+  kind: 'new_breach' | 'https_down' | 'tls_expiring' | 'grade_drop';
   target: string;
   title: string;
   detail: string;
@@ -194,38 +191,6 @@ export function diffSentinelSnapshots(
         exposedData: [`Note ${dom.grade}`],
         remediation: `Ajoutez les en-têtes HSTS, CSP et X-Content-Type-Options sur ${dom.hostname}.`,
       });
-    }
-
-    if (prev) {
-      const prevA = prev.dnsA.slice().sort().join(',');
-      const curA = dom.dnsA.slice().sort().join(',');
-      const prevCname = prev.dnsCname.slice().sort().join(',');
-      const curCname = dom.dnsCname.slice().sort().join(',');
-      if ((prevA || curA) && prevA !== curA && curA) {
-        diffs.push({
-          id: `sent_dns_${shortDeterministicHash(`${key}|a_${curA}`)}`,
-          kind: 'dns_drift',
-          target: dom.hostname,
-          title: `Changement DNS détecté · ${dom.hostname}`,
-          detail: `Enregistrements A modifiés (${prevA || 'aucun'} → ${curA}).`,
-          severity: 'high',
-          category: 'tracker',
-          exposedData: ['DNS A'],
-          remediation: `Vérifiez dans Cloudflare que cette modification DNS sur ${dom.hostname} est bien voulue.`,
-        });
-      } else if ((prevCname || curCname) && prevCname !== curCname && curCname) {
-        diffs.push({
-          id: `sent_cname_${shortDeterministicHash(`${key}|cname_${curCname}`)}`,
-          kind: 'dns_drift',
-          target: dom.hostname,
-          title: `Changement CNAME détecté · ${dom.hostname}`,
-          detail: `Cible CNAME modifiée (${prevCname || 'aucun'} → ${curCname}).`,
-          severity: 'high',
-          category: 'tracker',
-          exposedData: ['DNS CNAME'],
-          remediation: `Vérifiez dans Cloudflare que le CNAME de ${dom.hostname} n’a pas été détourné.`,
-        });
-      }
     }
   }
 

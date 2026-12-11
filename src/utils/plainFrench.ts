@@ -45,7 +45,7 @@ export const TOOL_PLAIN_GUIDES: Record<ToolTab, PlainToolGuide> = {
       'Si un seul site se fait pirater et que vous utilisez le même mot de passe partout, tous vos autres comptes sont en danger.',
   },
   network: {
-    titleFr: 'Vos 17 sites web et votre connexion Internet',
+    titleFr: 'Vos sites web et votre connexion Internet',
     purposeFr:
       'Surveille que vos sites restent en ligne tous les jours et contrôle la sécurité de votre connexion Wi-Fi.',
     impactFr:
@@ -101,7 +101,7 @@ export function explainAlertInPlainFrench(alert: SecurityAlert): PlainAlertExpla
       realLifeImpactFr:
         'Le site reste en ligne, mais il est moins bien protégé contre les faux formulaires ou le détournement de page.',
       whatToDoFr:
-        'Ouvrez l’onglet « Mes 17 sites » pour voir quel site est concerné et vérifier sa configuration.',
+        'Ouvrez l’onglet « Mes sites » pour voir quel site est concerné et vérifier sa configuration.',
       urgencyFr: 'À vérifier',
     };
   }

@@ -1601,6 +1601,40 @@ async function probeDomainSentinel(rawHostname: string): Promise<SentinelDomainC
     tlsDaysRemaining = probe.tlsDays;
     tlsIssuer = probe.issuer;
     Object.assign(responseHeaders, probe.headers);
+
+    const redirectLocation = responseHeaders['location'] || '';
+    if (
+      httpStatus >= 300 &&
+      httpStatus < 400 &&
+      /^https:\/\/[a-z0-9.-]+\.cloudflareaccess\.com\/cdn-cgi\/access\/login\//i.test(
+        redirectLocation
+      )
+    ) {
+      try {
+        const accessResp = await fetch(redirectLocation, {
+          method: 'GET',
+          redirect: 'manual',
+          signal: AbortSignal.timeout(5000),
+          headers: { 'User-Agent': 'Vigilys-Sentinel/2.0' },
+        });
+        accessResp.headers.forEach((value, key) => {
+          const lower = key.toLowerCase();
+          if (
+            (lower === 'strict-transport-security' ||
+              lower === 'content-security-policy' ||
+              lower === 'x-frame-options' ||
+              lower === 'x-content-type-options' ||
+              lower === 'referrer-policy' ||
+              lower === 'permissions-policy') &&
+            !responseHeaders[lower]
+          ) {
+            responseHeaders[lower] = value;
+          }
+        });
+      } catch {
+        // Keep initial probe headers if Access login follow-up fails
+      }
+    }
   } catch (err) {
     return emptyFail(err instanceof Error ? err.message : 'Connexion HTTPS impossible.');
   }
