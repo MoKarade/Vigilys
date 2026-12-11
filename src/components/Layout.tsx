@@ -6,20 +6,15 @@ import {
   Download,
   Leaf,
   Link2,
-  Lock,
   LogOut,
   Moon,
-  Search,
-  Sliders,
   Sun,
   WifiOff,
   X,
 } from 'lucide-react';
 import type { NavSection, ToolTab } from '../types/security';
 import { useSecurity } from '../context/SecurityContext';
-import { AppLockOverlay } from './AppLockOverlay';
 import { GoogleSignInButton } from './GoogleSignInButton';
-import { QuickSearchModal } from './QuickSearchModal';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -39,10 +34,10 @@ interface NavItem {
 const NAV_ITEMS: NavItem[] = [
   {
     id: 'overview',
-    label: 'Accueil',
+    label: 'Bilan',
     section: 'overview',
     icon: Compass,
-    isActive: (s) => s === 'overview',
+    isActive: (s) => s !== 'journal' && s !== 'tools',
   },
   {
     id: 'alerts',
@@ -58,16 +53,7 @@ const NAV_ITEMS: NavItem[] = [
     section: 'tools',
     tool: 'phishing',
     icon: Link2,
-    isActive: (s, t) => s === 'tools' && t === 'phishing',
-  },
-  {
-    id: 'tools',
-    label: 'Outils',
-    section: 'tools',
-    tool: 'vault',
-    icon: Sliders,
-    isActive: (s, t) =>
-      s === 'connect' || s === 'control' || (s === 'tools' && t !== 'phishing'),
+    isActive: (s) => s === 'tools',
   },
 ];
 
@@ -98,7 +84,6 @@ export function Layout({
     dismissToast,
     signInWithGoogle,
     signOutAccount,
-    lockWorkspaceNow,
     liveAlertBanner,
     dismissLiveAlertBanner,
     openAlertInJournal,
@@ -112,24 +97,15 @@ export function Layout({
     .slice(0, 1)
     .toUpperCase();
 
-  const [searchOpen, setSearchOpen] = useState(false);
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
 
   useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
-        e.preventDefault();
-        setSearchOpen((prev) => !prev);
-      }
-    };
     const onBeforeInstall = (e: Event) => {
       e.preventDefault();
       setInstallPrompt(e as BeforeInstallPromptEvent);
     };
-    window.addEventListener('keydown', onKeyDown);
     window.addEventListener('beforeinstallprompt', onBeforeInstall);
     return () => {
-      window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('beforeinstallprompt', onBeforeInstall);
     };
   }, []);
@@ -237,16 +213,6 @@ export function Layout({
 
             <button
               type="button"
-              onClick={() => setSearchOpen(true)}
-              aria-label="Rechercher (Ctrl+K)"
-              title="Rechercher (Ctrl+K)"
-              className="w-9 h-9 rounded-full inline-flex items-center justify-center text-[var(--text-muted)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] transition-colors cursor-pointer shrink-0"
-            >
-              <Search className="w-4 h-4" aria-hidden="true" />
-            </button>
-
-            <button
-              type="button"
               data-testid="theme-toggle-btn"
               onClick={() => void toggleTheme()}
               aria-label={theme === 'dark' ? 'Passer en mode clair' : 'Passer en mode sombre'}
@@ -258,16 +224,6 @@ export function Layout({
               ) : (
                 <Moon className="w-4 h-4" aria-hidden="true" />
               )}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => lockWorkspaceNow()}
-              aria-label="Verrouiller l'application"
-              title="Verrouiller maintenant"
-              className="w-9 h-9 rounded-full inline-flex items-center justify-center text-[var(--text-muted)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] transition-colors cursor-pointer shrink-0"
-            >
-              <Lock className="w-4 h-4" aria-hidden="true" />
             </button>
 
             <span className="h-4 w-px bg-[var(--border-subtle)] mx-0.5" aria-hidden="true" />
@@ -468,12 +424,6 @@ export function Layout({
           ))}
         </div>
       )}
-      <AppLockOverlay />
-      <QuickSearchModal
-        open={searchOpen}
-        onClose={() => setSearchOpen(false)}
-        onNavigate={onNavigate}
-      />
     </div>
   );
 }

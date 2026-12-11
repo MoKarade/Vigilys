@@ -30,8 +30,18 @@ import {
   type SentinelSnapshot,
 } from '../utils/sentinelEngine';
 
+export interface SentinelSummary {
+  total: number;
+  okCount: number;
+  issuesCount: number;
+  loading: boolean;
+}
+
 interface SentinelDomainsPanelProps {
   compact?: boolean;
+  hideManualForm?: boolean;
+  refreshNonce?: number;
+  onSummaryChange?: (summary: SentinelSummary) => void;
   onOpenFull?: () => void;
 }
 
@@ -66,7 +76,13 @@ function gradeBadgeClass(grade: SentinelDomainCheckResult['grade'], httpsOk: boo
   return 'bg-[#0F7A57]/12 text-[#0F7A57] dark:bg-[#38C693]/15 dark:text-[#38C693]';
 }
 
-export function SentinelDomainsPanel({ compact = false, onOpenFull }: SentinelDomainsPanelProps) {
+export function SentinelDomainsPanel({
+  compact = false,
+  hideManualForm = false,
+  refreshNonce = 0,
+  onSummaryChange,
+  onOpenFull,
+}: SentinelDomainsPanelProps) {
   const { isCloudConnected, serverCapabilities, pushToast } = useSecurity();
 
   const [loading, setLoading] = useState(false);
@@ -79,6 +95,7 @@ export function SentinelDomainsPanel({ compact = false, onOpenFull }: SentinelDo
   const [newDomainInput, setNewDomainInput] = useState('');
   const [savingDomains, setSavingDomains] = useState(false);
   const [showTechDetails, setShowTechDetails] = useState(false);
+  const [expandedAll, setExpandedAll] = useState(false);
 
   const canAccessSentinel = Boolean(isCloudConnected && serverCapabilities.aiAccessGranted);
 
@@ -104,7 +121,19 @@ export function SentinelDomainsPanel({ compact = false, onOpenFull }: SentinelDo
 
   useEffect(() => {
     void loadStatus();
-  }, [loadStatus]);
+  }, [loadStatus, refreshNonce]);
+
+  useEffect(() => {
+    if (!onSummaryChange) return;
+    const list = latest?.domains || [];
+    const okCountNow = list.filter((d) => explainDomainCheckInPlainFrench(d).tone === 'good').length;
+    onSummaryChange({
+      total: list.length || config?.monitoredDomains.length || DEFAULT_HUBPERSO_DOMAINS.length,
+      okCount: okCountNow,
+      issuesCount: Math.max(0, list.length - okCountNow),
+      loading,
+    });
+  }, [config?.monitoredDomains.length, latest, loading, onSummaryChange]);
 
   useEffect(() => {
     let mounted = true;
@@ -251,11 +280,12 @@ export function SentinelDomainsPanel({ compact = false, onOpenFull }: SentinelDo
     null
   );
 
-  const visibleDomains = compact
-    ? [...domainsList]
-        .sort((a, b) => Number(a.httpsOk) - Number(b.httpsOk) || GRADE_RANK[a.grade] - GRADE_RANK[b.grade])
-        .slice(0, 4)
-    : domainsList;
+  const sortedDomains = [...domainsList].sort(
+    (a, b) => Number(a.httpsOk) - Number(b.httpsOk) || GRADE_RANK[a.grade] - GRADE_RANK[b.grade]
+  );
+  const visibleDomains = compact || (hideManualForm && !expandedAll)
+    ? sortedDomains.slice(0, 5)
+    : sortedDomains;
 
   const formattedLastRun = latest?.runAtIso
     ? new Date(latest.runAtIso).toLocaleString('fr-FR', {
@@ -393,7 +423,20 @@ export function SentinelDomainsPanel({ compact = false, onOpenFull }: SentinelDo
           </div>
 
           {!compact && (
-            <div className="flex justify-end">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              {hideManualForm && domainsList.length > 5 ? (
+                <button
+                  type="button"
+                  onClick={() => setExpandedAll((v) => !v)}
+                  className="text-xs font-medium text-[var(--accent)] hover:underline cursor-pointer"
+                >
+                  {expandedAll
+                    ? 'Réduire la liste'
+                    : `Voir tous les ${domainsList.length} sites`}
+                </button>
+              ) : (
+                <span />
+              )}
               <button
                 type="button"
                 onClick={() => setShowTechDetails((v) => !v)}
@@ -471,7 +514,7 @@ export function SentinelDomainsPanel({ compact = false, onOpenFull }: SentinelDo
                         )}
                       </>
                     )}
-                    {!compact && config && config.monitoredDomains.length > 1 && (
+                    {!compact && !hideManualForm && config && config.monitoredDomains.length > 1 && (
                       <button
                         type="button"
                         onClick={() =>
@@ -500,8 +543,8 @@ export function SentinelDomainsPanel({ compact = false, onOpenFull }: SentinelDo
         </div>
       )}
 
-      {/* Custom domain add form in full mode */}
-      {!compact && config && (
+      {/* Custom domain add form when manual editing is enabled */}
+      {!compact && !hideManualForm && config && (
         <form onSubmit={handleAddDomain} className="pt-3 border-t border-[var(--border-subtle)] flex gap-2">
           <div className="relative flex-1">
             <Globe

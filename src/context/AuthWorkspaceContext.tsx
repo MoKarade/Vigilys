@@ -383,6 +383,7 @@ export function AuthWorkspaceProvider({ children }: { children: React.ReactNode 
   const [lastGmailAutoDiscoveryAt, setLastGmailAutoDiscoveryAt] = useState<string | null>(null);
   const lastAutoDriveBackupTryMsRef = useRef<number>(0);
   const sessionGmailAutoPilotRanRef = useRef<boolean>(false);
+  const sessionAutoBreachScanRanRef = useRef<boolean>(false);
 
   const [lastFullScanAt, setLastFullScanAt] = useState<string | null>(null);
   const [isScanning, setIsScanning] = useState(false);
@@ -810,6 +811,7 @@ export function AuthWorkspaceProvider({ children }: { children: React.ReactNode 
     setRamTwoFactorSecret(null);
     setEncryptedTotpBundle(null);
     sessionGmailAutoPilotRanRef.current = false;
+    sessionAutoBreachScanRanRef.current = false;
   }, []);
 
   useEffect(() => {
@@ -1228,6 +1230,7 @@ export function AuthWorkspaceProvider({ children }: { children: React.ReactNode 
     setRamTwoFactorSecret(null);
     setEncryptedTotpBundle(null);
     sessionGmailAutoPilotRanRef.current = false;
+    sessionAutoBreachScanRanRef.current = false;
     setGoogleWorkspaceConnected(false);
     setGoogleServices(DEFAULT_GOOGLE_SERVICES);
     if (isFirebaseConfigured && auth) {
@@ -1573,13 +1576,14 @@ export function AuthWorkspaceProvider({ children }: { children: React.ReactNode 
 
     try {
       pushStage(
-        'Initialisation de la sonde multi-couches',
+        'Démarrage de l’analyse complète',
         12,
-        'Démarrage de l’audit approfondi Vigilys (OSINT + DNSSEC + Posture)...'
+        'Vérification automatique de vos courriels, comptes et domaines…'
       );
 
       const identifiers = deduplicateIdentifiers([
         ...profile.monitoredIdentifiers,
+        ...(user?.email ? [user.email] : []),
         ...(profile.email ? [profile.email] : []),
         ...services.map((s) => s.accountEmail).filter((e) => e.includes('@')),
       ]).slice(0, 5);
@@ -1590,9 +1594,9 @@ export function AuthWorkspaceProvider({ children }: { children: React.ReactNode 
       // Phase 1: Real XposedOrNot public breach check via hardened server route
       if (identifiers.length > 0) {
         pushStage(
-          `Base de fuites publiques (${identifiers.length} email${identifiers.length > 1 ? 's' : ''})`,
+          `Vérification des fuites de courriel (${identifiers.length})`,
           30,
-          `Interrogation en direct d’XposedOrNot pour ${identifiers.join(', ')}...`
+          `Recherche de fuites publiques pour ${identifiers.join(', ')}…`
         );
         const breachRes = await safeApiFetchJson<{
           results?: Array<{
@@ -1615,10 +1619,7 @@ export function AuthWorkspaceProvider({ children }: { children: React.ReactNode 
               pushStage(
                 'Fuites publiques identifiées',
                 42,
-                `${item.email} : ${item.breachCount} fuite(s) publique(s) référencée(s) (${item.breaches
-                  .slice(0, 3)
-                  .map((b) => b.name)
-                  .join(', ')}).`
+                `${item.email} : ${item.breachCount} fuite(s) trouvée(s).`
               );
               const alertId = `real_xon_${item.email.replace(/[^a-z0-9]/gi, '')}`;
               newBreachAlerts.push({
@@ -1634,16 +1635,16 @@ export function AuthWorkspaceProvider({ children }: { children: React.ReactNode 
                 ).slice(0, 5),
                 status: 'active',
                 detectedAt: formatDateTimeFr(),
-                remediation: `Changez immédiatement le mot de passe des services liés (${item.breaches
+                remediation: `Changez le mot de passe des services liés (${item.breaches
                   .slice(0, 3)
                   .map((b) => b.name)
-                  .join(', ')}) et activez la 2FA.`,
+                  .join(', ')}).`,
               });
             } else {
               pushStage(
-                'Base de fuites publiques',
+                'Vérification des fuites de courriel',
                 42,
-                `${item.email} : 0 fuite publique détectée dans XposedOrNot.`
+                `${item.email} : aucune fuite publique détectée.`
               );
             }
           }
@@ -1653,79 +1654,67 @@ export function AuthWorkspaceProvider({ children }: { children: React.ReactNode 
               return [...newBreachAlerts, ...prev.filter((a) => !ids.has(a.id))].slice(0, 40);
             });
           }
-        } else {
-          pushStage(
-            'Base de fuites publiques',
-            40,
-            'XposedOrNot temporairement limité — poursuite vers l’audit DNSSEC.'
-          );
         }
 
-        // Phase 2: Live DNS-over-HTTPS SPF / DMARC / DNSSEC inspection
+        // Phase 2: Live DNS protection check on email domains
         pushStage(
-          'Vérification DNS-over-HTTPS (SPF, DMARC, DNSSEC)',
-          60,
-          `Résolution DoH Cloudflare en direct sur ${identifiers.length} domaine(s) email...`
+          'Vérification de vos domaines',
+          58,
+          `Contrôle automatique de vos ${identifiers.length} domaine(s) de courriel…`
         );
         const dnsResults = await Promise.all(identifiers.map((id) => inspectEmailDomainSecurity(id)));
         setDarkWebResults(dnsResults);
-        const missingDmarc = dnsResults.filter(
-          (r) => !r.hasDmarc || r.dmarcPolicy === 'none'
-        ).length;
-        pushStage(
-          'Audit DNS terminé',
-          72,
-          `${dnsResults.length} domaine(s) vérifié(s) · ${missingDmarc} politique(s) DMARC faible(s).`
-        );
       } else {
         pushStage(
-          'Veille email',
-          50,
-          'Aucune adresse email enregistrée — audit focalisé sur la posture locale.'
+          'Vérification de vos courriels',
+          48,
+          'En attente d’une adresse courriel connectée.'
         );
-        await new Promise((r) => setTimeout(r, 450));
+        await new Promise((r) => setTimeout(r, 300));
       }
 
-      // Phase 3: Real Google Workspace audit (if connected)
+      // Phase 3: Real Google Workspace & Gmail Auto-Pilot audit (if connected)
       const token = getGoogleAccessToken();
       if (token) {
         pushStage(
-          'Audit Google Workspace (Gmail & Drive)',
-          84,
-          'Synchronisation lecture seule des alertes Gmail et partages Drive...'
+          'Analyse automatique Gmail et Drive',
+          76,
+          'Lecture sécurisée des alertes Gmail et des partages Drive…'
         );
         await runGoogleWorkspaceAudit(token, user?.email || profile.email);
-      } else {
+      }
+
+      // Phase 4: Trigger 24/7 Sentinel sweep on 17 domains when cloud-connected
+      if (isCloudConnected && user?.email) {
         pushStage(
-          'Contrôle coffre, 2FA & FIDO2',
-          86,
-          `Vérification locale : ${services.length} compte(s), ${hardwareKeys.length} clé(s) FIDO2, coffre ${
-            profile.vaultVerifier ? 'chiffré AES-256' : 'non créé'
-          }.`
+          'Vérification de vos 17 sites web',
+          90,
+          'Contrôle en direct de l’accessibilité et des certificats de vos sites…'
         );
-        await new Promise((r) => setTimeout(r, 450));
+        await safeApiFetchJson('/api/sentinel/run-now', {
+          method: 'POST',
+          requireSession: true,
+        }).catch(() => null);
       }
 
       pushStage(
-        'Synthèse & calcul du score réel',
+        'Analyse complète terminée',
         100,
-        `Scan terminé · ${discoveredBreachesCount} exposition(s) publique(s) relevée(s).`
+        `Analyse terminée · ${discoveredBreachesCount} exposition(s) publique(s) trouvée(s).`
       );
-      await new Promise((r) => setTimeout(r, 450));
+      await new Promise((r) => setTimeout(r, 350));
 
       setLastFullScanAt(formatDateTimeFr());
       if (summary.globalScore !== null) {
         setScoreHistory((prev) => [
           ...prev.slice(-59),
-          createScoreSnapshot(summary.globalScore!, 'Scan profond'),
+          createScoreSnapshot(summary.globalScore!, 'Analyse auto'),
         ]);
-        pushToast({
-          title: `Scan profond terminé · Score ${summary.globalScore}/100`,
-          severity: discoveredBreachesCount > 0 ? 'warning' : 'success',
-        });
-      } else {
-        pushToast({ title: 'Scan local terminé · connectez une source', severity: 'info' });
       }
+      pushToast({
+        title: 'Analyse complète terminée',
+        severity: discoveredBreachesCount > 0 ? 'warning' : 'success',
+      });
     } finally {
       setIsScanning(false);
       setTimeout(() => {
@@ -1748,6 +1737,21 @@ export function AuthWorkspaceProvider({ children }: { children: React.ReactNode 
   ]);
 
   const runRealVerificationScan = runFullSecurityScan;
+
+  // Auto-run full analysis automatically once per session as soon as Google is connected
+  useEffect(() => {
+    if (
+      !isCloudConnected ||
+      isScanning ||
+      radioSilence.active ||
+      sessionAutoBreachScanRanRef.current
+    ) {
+      return;
+    }
+    if (!user?.email && !profile.email) return;
+    sessionAutoBreachScanRanRef.current = true;
+    void runFullSecurityScan();
+  }, [isCloudConnected, isScanning, profile.email, radioSilence.active, runFullSecurityScan, user?.email]);
 
   const updateNotificationPrefs = useCallback(
     async (prefs: { weeklyDigestEnabled?: boolean; realtimeAlertsEnabled?: boolean }) => {
@@ -1890,6 +1894,7 @@ export function AuthWorkspaceProvider({ children }: { children: React.ReactNode 
         setRamTwoFactorSecret(null);
     setEncryptedTotpBundle(null);
     sessionGmailAutoPilotRanRef.current = false;
+    sessionAutoBreachScanRanRef.current = false;
         setProfile((prev) => ({
           ...prev,
           twoFactorEnabled: false,

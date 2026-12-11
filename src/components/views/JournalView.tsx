@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
-  ArrowUpRight,
   Bell,
   BellRing,
   Check,
@@ -9,7 +8,6 @@ import {
   ChevronDown,
   ChevronUp,
   Copy,
-  Download,
   Loader2,
   Radar,
   ShieldAlert,
@@ -22,7 +20,6 @@ import { buildAlertForensics } from '../../utils/forensics';
 import { formatIncidentReportText } from '../../utils/monitoring';
 import { explainAlertInPlainFrench } from '../../utils/plainFrench';
 import { safeApiFetchJson } from '../../utils/safeApi';
-import { generateWeeklyReportMarkdown } from '../../utils/security';
 import { DarkWebTimelineModule } from '../DarkWebTimelineModule';
 import { PlainExplanationCard } from '../PlainExplanationCard';
 
@@ -41,11 +38,9 @@ const JOURNAL_TABS: Array<{
   { id: 'darkweb', label: 'Recherche de fuites', icon: Radar },
 ];
 
-export function JournalView({ onNavigate }: JournalViewProps) {
+export function JournalView(_props: JournalViewProps) {
   const {
-    profile,
     alerts,
-    summary,
     isCloudConnected,
     serverCapabilities,
     monitoringSettings,
@@ -105,32 +100,6 @@ export function JournalView({ onNavigate }: JournalViewProps) {
         : (idx - 1 + JOURNAL_TABS.length) % JOURNAL_TABS.length;
     setTab(JOURNAL_TABS[nextIdx].id);
     tabRefs.current[nextIdx]?.focus();
-  };
-
-  const handleExport = () => {
-    const md = generateWeeklyReportMarkdown(
-      {
-        weekId: new Date().toISOString().slice(0, 10),
-        label: 'Journal',
-        dateRange: new Date().toLocaleDateString('fr-FR'),
-        score: summary.globalScore ?? 0,
-        brokersRemoved: summary.removedBrokers,
-        trackersBlocked: summary.totalTrackersBlocked,
-        breachesResolved: resolvedAlerts.length,
-        passwordsHardened: summary.totalServices - summary.weakOrReusedPasswords,
-      },
-      summary,
-      profile,
-      activeAlerts
-    );
-    const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `vigilys-${new Date().toISOString().slice(0, 10)}.md`;
-    link.click();
-    URL.revokeObjectURL(url);
-    pushToast({ title: 'Rapport exporté', severity: 'success' });
   };
 
   const handleCopyIncidentReport = async (alertId: string) => {
@@ -235,16 +204,6 @@ export function JournalView({ onNavigate }: JournalViewProps) {
               <Bell className="w-3.5 h-3.5" aria-hidden="true" />
             )}
             <span>{monitoringSettings.pushEnabled ? 'Notifications actives' : 'Notifications'}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={handleExport}
-            aria-label="Exporter le rapport"
-            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-full text-xs font-medium bg-[var(--bg-surface)] border border-[var(--border-strong)] text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] transition-colors cursor-pointer"
-          >
-            <Download className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>Exporter</span>
           </button>
         </div>
       </div>
@@ -440,25 +399,13 @@ export function JournalView({ onNavigate }: JournalViewProps) {
                         </div>
 
                         <div className="flex flex-wrap items-center gap-2">
-                          {dossier.quickAction && onNavigate && !resolved && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                onNavigate(dossier.quickAction!.section, dossier.quickAction!.tool)
-                              }
-                              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-semibold bg-[var(--accent)] text-[var(--accent-contrast)] cursor-pointer"
-                            >
-                              <span>{dossier.quickAction.label}</span>
-                              <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
-                            </button>
-                          )}
                           {!resolved && (
                             <button
                               type="button"
                               onClick={() => void updateAlertStatus(alert.id, 'resolved')}
-                              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-medium border border-[var(--border-strong)] text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] cursor-pointer"
+                              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-semibold bg-[var(--accent)] text-[var(--accent-contrast)] hover:bg-[var(--accent-hover)] cursor-pointer"
                             >
-                              <Check className="w-3.5 h-3.5 text-[var(--accent)]" aria-hidden="true" />
+                              <Check className="w-3.5 h-3.5" aria-hidden="true" />
                               <span>C’est réglé</span>
                             </button>
                           )}
