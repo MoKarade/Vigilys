@@ -22,7 +22,7 @@
 
 ## Bonnes pratiques avant mise en production
 
-1. Vérifiez que [`firebase-applet-config.json`](./firebase-applet-config.json) ne contient pas de configuration spécifique si vous publiez un fork, et injectez vos variables `VITE_FIREBASE_*` via l'environnement de build.
+1. Injectez vos variables `VITE_FIREBASE_*`, `VITE_FIRESTORE_DB_ID=vigilys` et `VITE_RECAPTCHA_SITE_KEY` via l'environnement de build (sans aucun fichier de configuration figé dans le dépôt).
 2. Restreignez les référents HTTP autorisés de votre clé Web Firebase dans Google Cloud Console aux seuls domaines de votre déploiement.
 3. Stockez `GEMINI_API_KEY` et `VIGILYS_SESSION_SECRET` dans Cloud Secret Manager (et non en clair dans des fichiers suivis par Git).
 4. Exécutez `npm run verify` avant chaque déploiement pour valider le typage TypeScript, la suite de tests unitaires et le build de production.

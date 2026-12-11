@@ -15,6 +15,11 @@ import {
   X,
 } from 'lucide-react';
 import { useSecurity } from '../context/SecurityContext';
+import { db } from '../firebase';
+import {
+  loadLatestDarkwebReportFromCloud,
+  syncDarkwebReportToCloud,
+} from '../utils/cloudRegistriesSync';
 import type {
   DarkWebResearchReport,
   DarkWebResearchStep,
@@ -25,6 +30,7 @@ import {
   CHANNEL_LABELS_FR,
   sanitizeCitationUrl,
 } from '../utils/darkwebParser';
+import { triageAlertsViaAiProxy } from '../utils/aiProxyClient';
 import { safeApiFetchJson } from '../utils/safeApi';
 import { VisualRing } from './VisualRing';
 
@@ -93,6 +99,7 @@ function severityAccent(sev: DarkWebTimelineMention['severity']): {
 
 export function DarkWebTimelineModule() {
   const {
+    user,
     profile,
     services,
     isCloudConnected,
@@ -138,6 +145,33 @@ export function DarkWebTimelineModule() {
   const pollTimerRef = useRef<number | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
   const runSeqRef = useRef(0);
+  const darkwebCloudHydratedRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!isCloudConnected || !user || !db) {
+      darkwebCloudHydratedRef.current = null;
+      return;
+    }
+    if (darkwebCloudHydratedRef.current === user.uid) return;
+    const uid = user.uid;
+    const firestore = db;
+    darkwebCloudHydratedRef.current = uid;
+    void loadLatestDarkwebReportFromCloud(firestore, uid)
+      .then((cloudReport) => {
+        if (cloudReport) {
+          setStored((prev) => {
+            const cloudTime = cloudReport.completedAtIso || cloudReport.startedAtIso || '';
+            if (!prev?.report || cloudTime > (prev.updatedAtIso || '')) {
+              return { report: cloudReport, updatedAtIso: cloudTime || new Date().toISOString() };
+            }
+            return prev;
+          });
+        } else if (stored?.report) {
+          void syncDarkwebReportToCloud(firestore, uid, stored.report, 'completed').catch(() => {});
+        }
+      })
+      .catch(() => {});
+  }, [isCloudConnected, stored, user]);
 
   // Calibrated risk triage per mention (when Gemini AI is available)
   const [triageMap, setTriageMap] = useState<Record<string, DecisionTriageVerdict>>(() =>
@@ -267,6 +301,9 @@ export function DarkWebTimelineModule() {
       };
       setStored(nextStored);
       setInteractionId(null);
+      if (isCloudConnected && user && db) {
+        void syncDarkwebReportToCloud(db, user.uid, completedReport, 'completed').catch(() => {});
+      }
       pushToast({
         title: `Veille OSINT terminée · ${completedReport.mentions.length} mention(s)`,
         severity: completedReport.mentions.length > 0 ? 'warning' : 'success',
@@ -466,32 +503,23 @@ export function DarkWebTimelineModule() {
     setTriagingId(mention.id);
     setTriageError(null);
     try {
-      const result = await safeApiFetchJson<{ verdicts?: DecisionTriageVerdict[] }>(
-        '/api/security/triage',
+      const result = await triageAlertsViaAiProxy([
         {
-          method: 'POST',
-          requireSession: true,
-          body: {
-            items: [
-              {
-                id: mention.id,
-                title: mention.title,
-                source: mention.sourceName,
-                identifier: mention.email,
-                detail: mention.summary,
-                exposedData: mention.exposedData,
-              },
-            ],
-          },
-        }
-      );
+          id: mention.id,
+          title: mention.title,
+          source: mention.sourceName,
+          identifier: mention.email,
+          detail: mention.summary,
+          exposedData: mention.exposedData,
+        },
+      ]);
       if (!mountedRef.current) return;
       if (!result.ok) {
         setTriageError(result.error || `Erreur triage (${result.status})`);
         return;
       }
-      const verdict = Array.isArray(result.data?.verdicts)
-        ? (result.data.verdicts[0] as DecisionTriageVerdict | undefined)
+      const verdict = Array.isArray(result.verdicts)
+        ? (result.verdicts[0] as DecisionTriageVerdict | undefined)
         : undefined;
       if (verdict) {
         setTriageMap((prev) => ({ ...prev, [mention.id]: verdict }));

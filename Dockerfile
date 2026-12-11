@@ -1,7 +1,7 @@
 # ==============================================================================
 # Stage 1: Builder (Vite frontend + esbuild server bundle)
 # ==============================================================================
-FROM node:22-alpine AS builder
+FROM node:24-alpine AS builder
 
 WORKDIR /app
 
@@ -18,12 +18,14 @@ ARG VITE_FIREBASE_STORAGE_BUCKET=""
 ARG VITE_FIREBASE_MESSAGING_SENDER_ID=""
 ARG VITE_FIREBASE_APP_ID=""
 ARG VITE_FIREBASE_DATABASE_ID=""
+ARG VITE_FIRESTORE_DB_ID="vigilys"
+ARG VITE_RECAPTCHA_SITE_KEY=""
 
 RUN npm run build && \
   npx esbuild server.ts \
     --bundle \
     --platform=node \
-    --target=node22 \
+    --target=node24 \
     --format=esm \
     --outfile=dist-server/server.mjs \
     --packages=external
@@ -31,7 +33,7 @@ RUN npm run build && \
 # ==============================================================================
 # Stage 2: Production Runtime (Google Cloud Run / minimal non-root image)
 # ==============================================================================
-FROM node:22-alpine AS runtime
+FROM node:24-alpine AS runtime
 
 WORKDIR /app
 
@@ -41,10 +43,9 @@ ENV PORT=8080
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev && npm cache clean --force
 
-# server.mjs resolves static assets and fallback config relative to __dirname (/app/dist-server)
+# server.mjs resolves static assets relative to __dirname (/app/dist-server)
 COPY --from=builder --chown=node:node /app/dist-server ./dist-server
 COPY --from=builder --chown=node:node /app/dist ./dist-server/dist
-COPY --from=builder --chown=node:node /app/firebase-applet-config.json ./dist-server/firebase-applet-config.json
 
 USER node
 

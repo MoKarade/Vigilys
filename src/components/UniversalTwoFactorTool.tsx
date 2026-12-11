@@ -17,6 +17,11 @@ import {
   Zap,
 } from 'lucide-react';
 import { useSecurity } from '../context/SecurityContext';
+import { db } from '../firebase';
+import {
+  loadSealedTotpAccountsFromCloud,
+  syncSealedTotpAccountsToCloud,
+} from '../utils/cloudRegistriesSync';
 import { bytesToHex } from '../utils/encoding';
 import { copySecretWithAutoWipe } from '../utils/hardening';
 import {
@@ -117,7 +122,9 @@ async function persistEncryptedTotpAccounts(
 
 export function UniversalTwoFactorTool() {
   const {
+    user,
     profile,
+    unsealedTwoFactorSecret,
     isCloudConnected,
     vaultSessionPassphrase,
     encryptedTotpBundle,
@@ -128,8 +135,14 @@ export function UniversalTwoFactorTool() {
     pushToast,
   } = useSecurity();
 
-  const [secret, setSecret] = useState(() => profile.twoFactorSecret || generateBase32Secret(20));
-  const prevProfileSecretRef = useRef(profile.twoFactorSecret);
+  const [secret, setSecret] = useState(() => {
+    if (unsealedTwoFactorSecret) return unsealedTwoFactorSecret;
+    if (profile.twoFactorSecret && !profile.twoFactorSecret.startsWith('enc.')) {
+      return profile.twoFactorSecret;
+    }
+    return generateBase32Secret(20);
+  });
+  const prevUnsealedRef = useRef(unsealedTwoFactorSecret);
 
   const [liveCode, setLiveCode] = useState('------');
   const [secondsLeft, setSecondsLeft] = useState(30);
@@ -312,6 +325,9 @@ export function UniversalTwoFactorTool() {
           ciphertext: blob.ciphertext,
           accountCount: Math.min(80, accounts.length),
         });
+        if (user && db) {
+          await syncSealedTotpAccountsToCloud(db, user.uid, accounts, vaultSessionPassphrase);
+        }
         if (!cancelled) setCloudSyncStatus('synced');
       } catch {
         // ignore transient encryption/upload failure
@@ -329,6 +345,7 @@ export function UniversalTwoFactorTool() {
     isCloudConnected,
     vaultSessionPassphrase,
     saveEncryptedTotpBundle,
+    user,
   ]);
 
   // Hydrate & merge cloud encrypted TOTP bundle when unlocked on another device
@@ -357,12 +374,16 @@ export function UniversalTwoFactorTool() {
         const cloudList = JSON.parse(decrypted);
         if (!Array.isArray(cloudList) || cancelled) return;
         const safeCloud = cloudList.slice(0, 80) as TotpAccount[];
+        const sealedAccounts =
+          user && db
+            ? await loadSealedTotpAccountsFromCloud(db, user.uid, vaultSessionPassphrase).catch(() => [])
+            : [];
 
         const mergedById = new Map<string, TotpAccount>();
         for (const acc of accounts) {
           if (acc?.id) mergedById.set(acc.id, acc);
         }
-        for (const acc of safeCloud) {
+        for (const acc of [...safeCloud, ...sealedAccounts]) {
           if (acc?.id && !mergedById.has(acc.id)) {
             mergedById.set(acc.id, acc);
           }
@@ -397,16 +418,13 @@ export function UniversalTwoFactorTool() {
     vaultSessionPassphrase,
   ]);
 
-  // Only sync `secret` from profile when `profile.twoFactorSecret` itself changes (never revert "Nouvelle clé")
+  // Sync `secret` strictly from unsealed RAM secret (never expose sealed `enc.*` string as TOTP key)
   useEffect(() => {
-    if (
-      profile.twoFactorSecret &&
-      profile.twoFactorSecret !== prevProfileSecretRef.current
-    ) {
-      prevProfileSecretRef.current = profile.twoFactorSecret;
-      setSecret(profile.twoFactorSecret);
+    if (unsealedTwoFactorSecret && unsealedTwoFactorSecret !== prevUnsealedRef.current) {
+      prevUnsealedRef.current = unsealedTwoFactorSecret;
+      setSecret(unsealedTwoFactorSecret);
     }
-  }, [profile.twoFactorSecret]);
+  }, [unsealedTwoFactorSecret]);
 
   // Multi-algorithm RFC 6238 live tick — pauses when document.hidden === true, refreshes immediately on return
   useEffect(() => {

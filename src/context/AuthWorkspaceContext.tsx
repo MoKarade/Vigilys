@@ -113,6 +113,12 @@ import {
 import { useLockSecurity } from './LockSecurityContext';
 import { useMonitoringAlerts } from './MonitoringAlertsContext';
 import { useToastUi } from './ToastUiContext';
+import {
+  loadGdprDispatchesFromCloud,
+  loadOperationalStateFromCloud,
+  syncGdprDispatchToCloud,
+  syncOperationalStateToCloud,
+} from '../utils/cloudRegistriesSync';
 
 const LOCAL_STORAGE_KEY = 'vigilys_human_v2';
 const DRIVE_BACKUP_CONFIG_KEY = 'vigilys_drive_backup_cfg_v1';
@@ -353,7 +359,9 @@ export function AuthWorkspaceProvider({ children }: { children: React.ReactNode 
     monitoringSettings,
     setMonitoringSettings,
     radioSilence,
+    setRadioSilence,
     setRevokedGoogleScopes,
+    revokedGoogleScopes,
     managedDevices,
     managedAppAccess,
     setManagedAppAccess,
@@ -435,6 +443,7 @@ export function AuthWorkspaceProvider({ children }: { children: React.ReactNode 
   const [gdprSyncingReplies, setGdprSyncingReplies] = useState(false);
 
   const lastVisibilitySyncMsRef = useRef<number>(0);
+  const operationalHydratedUidRef = useRef<string | null>(null);
 
   const isCloudConnected = Boolean(isFirebaseConfigured && db && user && user.emailVerified);
   const driveBackupDue = useMemo(() => isDriveBackupDue(driveBackupConfig), [driveBackupConfig]);
@@ -528,8 +537,10 @@ export function AuthWorkspaceProvider({ children }: { children: React.ReactNode 
         safePatch.twoFactorSecret &&
         !safePatch.twoFactorSecret.startsWith('enc.')
       ) {
-        // Hard guard: never persist plaintext TOTP secret to Firestore
-        safePatch.twoFactorSecret = '';
+        // Hard guard: enforce sealTotpSecret so ZERO plaintext TOTP secret ever reaches private/profile
+        safePatch.twoFactorSecret = vaultSessionPassphrase
+          ? await sealTotpSecret(safePatch.twoFactorSecret, vaultSessionPassphrase)
+          : '';
       }
       const path = `users/${user.uid}/private/profile`;
       try {
@@ -546,7 +557,7 @@ export function AuthWorkspaceProvider({ children }: { children: React.ReactNode 
         handleFirestoreError(error, OperationType.UPDATE, path);
       }
     },
-    [isCloudConnected, user]
+    [isCloudConnected, user, vaultSessionPassphrase]
   );
 
   // Provision & subscribe in real time to ONE unified Firestore profile + collections
@@ -748,6 +759,38 @@ export function AuthWorkspaceProvider({ children }: { children: React.ReactNode 
             (err) => handleFirestoreError(err, OperationType.GET, `users/${uid}/totpSync/bundle`)
           )
         );
+
+        // Hydrate private/operationalState & gdprDispatches from Firestore databases/vigilys
+        const [opState, cloudGdpr] = await Promise.all([
+          loadOperationalStateFromCloud(firestore, uid).catch(() => null),
+          loadGdprDispatchesFromCloud(firestore, uid).catch(
+            () => ({} as Record<string, GdprDispatchRecord>)
+          ),
+        ]);
+        if (!cancelled) {
+          if (opState) {
+            if (opState.monitoringSettings) setMonitoringSettings(opState.monitoringSettings);
+            if (opState.radioSilence) setRadioSilence(opState.radioSilence);
+            if (opState.revokedGoogleScopes) setRevokedGoogleScopes(opState.revokedGoogleScopes);
+            if (opState.driveBackupConfig) setDriveBackupConfig(opState.driveBackupConfig);
+            if (opState.lastFullScanAt) setLastFullScanAt(opState.lastFullScanAt);
+            if (opState.lastGmailAutoDiscoveryAt) {
+              setLastGmailAutoDiscoveryAt(opState.lastGmailAutoDiscoveryAt);
+            }
+          }
+          operationalHydratedUidRef.current = uid;
+          if (Object.keys(cloudGdpr).length > 0) {
+            setGdprDispatches((prev) => {
+              const merged = { ...prev, ...cloudGdpr };
+              for (const [k, v] of Object.entries(prev)) {
+                if (!cloudGdpr[k]) {
+                  void syncGdprDispatchToCloud(firestore, uid, v).catch(() => {});
+                }
+              }
+              return merged;
+            });
+          }
+        }
       } catch (err) {
         handleFirestoreError(err, OperationType.GET, `users/${uid}`);
       } finally {
@@ -759,9 +802,44 @@ export function AuthWorkspaceProvider({ children }: { children: React.ReactNode 
 
     return () => {
       cancelled = true;
+      operationalHydratedUidRef.current = null;
       for (const unsub of unsubs) unsub();
     };
-  }, [authReady, seenAlertIdsRef, setAlerts, setThemeMode, user]);
+  }, [
+    authReady,
+    seenAlertIdsRef,
+    setAlerts,
+    setMonitoringSettings,
+    setRadioSilence,
+    setRevokedGoogleScopes,
+    setThemeMode,
+    user,
+  ]);
+
+  // Sync private/operationalState to Firestore databases/vigilys whenever state changes
+  useEffect(() => {
+    if (!isCloudConnected || !user || !db || operationalHydratedUidRef.current !== user.uid) return;
+    const timer = window.setTimeout(() => {
+      void syncOperationalStateToCloud(db!, user.uid, {
+        monitoringSettings,
+        radioSilence,
+        revokedGoogleScopes,
+        driveBackupConfig,
+        lastFullScanAt,
+        lastGmailAutoDiscoveryAt,
+      }).catch(() => {});
+    }, 500);
+    return () => window.clearTimeout(timer);
+  }, [
+    driveBackupConfig,
+    isCloudConnected,
+    lastFullScanAt,
+    lastGmailAutoDiscoveryAt,
+    monitoringSettings,
+    radioSilence,
+    revokedGoogleScopes,
+    user,
+  ]);
 
   // Automatically unseal (or seal pending RAM secret) when workspace passphrase is unlocked
   const handlePassphraseUnlocked = useCallback(
@@ -818,16 +896,20 @@ export function AuthWorkspaceProvider({ children }: { children: React.ReactNode 
     syncLockAuthBridge({
       vaultVerifier: profile.vaultVerifier,
       userEmail: profile.email || user?.email || '',
+      userId: user?.uid,
+      isCloudConnected,
       onPassphraseUnlocked: handlePassphraseUnlocked,
       onWorkspaceLocked: handleWorkspaceLocked,
     });
   }, [
     handlePassphraseUnlocked,
     handleWorkspaceLocked,
+    isCloudConnected,
     profile.email,
     profile.vaultVerifier,
     syncLockAuthBridge,
     user?.email,
+    user?.uid,
   ]);
 
   // Automatically mirror newly connected apps from Connecter into Unified Permissions Manager
@@ -2671,23 +2753,27 @@ export function AuthWorkspaceProvider({ children }: { children: React.ReactNode 
           sentCount += 1;
           const nextStatus: BrokerStatus = target.stage === 'initial' ? 'requested' : 'verifying';
           await updateBrokerStatus(broker.id, nextStatus);
+          const nextRecord: GdprDispatchRecord = {
+            brokerId: broker.id,
+            brokerName: broker.name,
+            dpoEmail: target.dpoEmail,
+            stage: target.stage,
+            gmailMessageId: res.id,
+            gmailThreadId: res.threadId,
+            sentAtIso: new Date().toISOString(),
+            replyStatus: prevRecord?.replyStatus || 'none',
+            followUpCount:
+              target.stage === 'initial'
+                ? prevRecord?.followUpCount || 0
+                : (prevRecord?.followUpCount || 0) + 1,
+          };
           setGdprDispatches((prev) => ({
             ...prev,
-            [broker.id]: {
-              brokerId: broker.id,
-              brokerName: broker.name,
-              dpoEmail: target.dpoEmail,
-              stage: target.stage,
-              gmailMessageId: res.id,
-              gmailThreadId: res.threadId,
-              sentAtIso: new Date().toISOString(),
-              replyStatus: prev[broker.id]?.replyStatus || 'none',
-              followUpCount:
-                target.stage === 'initial'
-                  ? prev[broker.id]?.followUpCount || 0
-                  : (prev[broker.id]?.followUpCount || 0) + 1,
-            },
+            [broker.id]: nextRecord,
           }));
+          if (isCloudConnected && user && db) {
+            void syncGdprDispatchToCloud(db, user.uid, nextRecord).catch(() => {});
+          }
         }
 
         if (sentCount > 0) {
@@ -2755,9 +2841,8 @@ export function AuthWorkspaceProvider({ children }: { children: React.ReactNode 
           if (nextStatus === 'removed') confirmedRemoved += 1;
         }
 
-        setGdprDispatches((prev) => ({
-          ...prev,
-          [broker.id]: {
+        setGdprDispatches((prev) => {
+          const updatedRecord: GdprDispatchRecord = {
             ...(prev[broker.id] || {
               brokerId: broker.id,
               brokerName: broker.name,
@@ -2769,8 +2854,15 @@ export function AuthWorkspaceProvider({ children }: { children: React.ReactNode 
             lastCheckedReplyIso: new Date().toISOString(),
             replyStatus: reply.replyStatus,
             replySnippet: reply.snippet || prev[broker.id]?.replySnippet,
-          },
-        }));
+          };
+          if (isCloudConnected && user && db) {
+            void syncGdprDispatchToCloud(db, user.uid, updatedRecord).catch(() => {});
+          }
+          return {
+            ...prev,
+            [broker.id]: updatedRecord,
+          };
+        });
       }
 
       if (confirmedRemoved > 0) {

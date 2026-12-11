@@ -13,6 +13,7 @@ import {
 import { useSecurity } from '../context/SecurityContext';
 import type { PhishingDecisionVerdict } from '../utils/darkwebParser';
 import type { SiteSecurityAuditReport } from '../utils/marketSecurityTools';
+import { scorePhishingViaAiProxy } from '../utils/aiProxyClient';
 import { safeApiFetchJson } from '../utils/safeApi';
 import {
   inspectUrlAndMessageLocal,
@@ -87,17 +88,7 @@ export function PhishingInspectorTool() {
     setAiLoading(true);
 
     try {
-      const result = await safeApiFetchJson<{ verdict?: PhishingDecisionVerdict }>(
-        '/api/security/phishing-check',
-        {
-          method: 'POST',
-          requireSession: true,
-          body: {
-            url: urlInput.trim(),
-            messageText: messageInput.trim(),
-          },
-        }
-      );
+      const result = await scorePhishingViaAiProxy(urlInput.trim(), messageInput.trim());
 
       if (!mountedRef.current || controller.signal.aborted || seq !== aiSeqRef.current) {
         return;
@@ -107,8 +98,8 @@ export function PhishingInspectorTool() {
         setAiError(result.error || `Erreur serveur (${result.status})`);
         return;
       }
-      if (result.data?.verdict) {
-        setAiVerdict(result.data.verdict);
+      if (result.verdict) {
+        setAiVerdict(result.verdict);
       }
     } finally {
       if (mountedRef.current && seq === aiSeqRef.current) {

@@ -24,6 +24,12 @@ import {
   Wifi,
 } from 'lucide-react';
 import { useSecurity } from '../context/SecurityContext';
+import { db } from '../firebase';
+import {
+  deleteWifiDeviceFromCloud,
+  loadWifiDevicesFromCloud,
+  syncWifiDeviceToCloud,
+} from '../utils/cloudRegistriesSync';
 import {
   buildLocalPortChecklist,
   buildLocalPortCliCommands,
@@ -77,8 +83,9 @@ function loadSavedDevices(): WifiDeviceEntry[] {
 }
 
 export function WifiIotTool() {
-  const { pushToast } = useSecurity();
+  const { pushToast, isCloudConnected, user } = useSecurity();
   const [devices, setDevices] = useState<WifiDeviceEntry[]>(() => loadSavedDevices());
+  const wifiCloudHydratedRef = React.useRef<string | null>(null);
   const [probe, setProbe] = useState<LocalNetworkProbeResult | null>(null);
   const [probing, setProbing] = useState(false);
   const [expandedId, setExpandedId] = useState<string | null>(null);
@@ -108,7 +115,38 @@ export function WifiIotTool() {
     } catch {
       // ignore
     }
-  }, [devices]);
+    if (isCloudConnected && user && db && wifiCloudHydratedRef.current === user.uid) {
+      for (const dev of devices.slice(0, 40)) {
+        void syncWifiDeviceToCloud(db, user.uid, dev).catch(() => {});
+      }
+    }
+  }, [devices, isCloudConnected, user]);
+
+  useEffect(() => {
+    if (!isCloudConnected || !user || !db) {
+      wifiCloudHydratedRef.current = null;
+      return;
+    }
+    if (wifiCloudHydratedRef.current === user.uid) return;
+    const uid = user.uid;
+    const firestore = db;
+    wifiCloudHydratedRef.current = uid;
+    void loadWifiDevicesFromCloud(firestore, uid)
+      .then((cloudDevices) => {
+        setDevices((prev) => {
+          const byId = new Map<string, WifiDeviceEntry>();
+          for (const d of cloudDevices) byId.set(d.id, d);
+          for (const d of prev) {
+            if (!byId.has(d.id)) {
+              byId.set(d.id, d);
+              void syncWifiDeviceToCloud(firestore, uid, d).catch(() => {});
+            }
+          }
+          return Array.from(byId.values()).slice(0, 40);
+        });
+      })
+      .catch(() => {});
+  }, [isCloudConnected, user]);
 
   const posture = useMemo(() => evaluateHomeWifiPosture(devices, probe), [devices, probe]);
 
@@ -230,6 +268,9 @@ export function WifiIotTool() {
 
   const removeDevice = (id: string) => {
     setDevices((prev) => prev.filter((d) => d.id !== id));
+    if (isCloudConnected && user && db) {
+      void deleteWifiDeviceFromCloud(db, user.uid, id).catch(() => {});
+    }
   };
 
   return (

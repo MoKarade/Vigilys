@@ -7,7 +7,12 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { clearGoogleAccessToken } from '../firebase';
+import { clearGoogleAccessToken, db } from '../firebase';
+import {
+  deleteHardwareKeyFromCloud,
+  loadHardwareKeysFromCloud,
+  syncHardwareKeyToCloud,
+} from '../utils/cloudRegistriesSync';
 import {
   AUTO_LOCK_MS_DEFAULT,
   createInitialLockoutState,
@@ -39,6 +44,8 @@ const LOCK_STATE_STORAGE_KEY = 'vigilys_locked_v1';
 export interface LockAuthBridge {
   vaultVerifier: string;
   userEmail: string;
+  userId?: string;
+  isCloudConnected?: boolean;
   onPassphraseUnlocked?: (passphrase: string) => Promise<void> | void;
   onWorkspaceLocked?: () => void;
 }
@@ -200,6 +207,7 @@ export function LockSecurityProvider({ children }: { children: React.ReactNode }
     vaultVerifier: readInitialVaultVerifier(),
     userEmail: '',
   });
+  const hydratedCloudUidRef = useRef<string | null>(null);
 
   const setAppLocked = useCallback((locked: boolean) => {
     setIsAppLockedState(locked);
@@ -213,6 +221,28 @@ export function LockSecurityProvider({ children }: { children: React.ReactNode }
       setHasVaultVerifier(nextHasVerifier);
       if (nextHasVerifier && readPersistedLockFlag()) {
         setIsAppLockedState(true);
+      }
+      if (bridge.isCloudConnected && bridge.userId && db && hydratedCloudUidRef.current !== bridge.userId) {
+        const uid = bridge.userId;
+        const firestore = db;
+        hydratedCloudUidRef.current = uid;
+        void loadHardwareKeysFromCloud(firestore, uid)
+          .then((cloudKeys) => {
+            setHardwareKeys((prev) => {
+              const byId = new Map<string, HardwareKeyRecord>();
+              for (const k of cloudKeys) byId.set(k.id, k);
+              for (const k of prev) {
+                if (!byId.has(k.id)) {
+                  byId.set(k.id, k);
+                  void syncHardwareKeyToCloud(firestore, uid, k).catch(() => {});
+                }
+              }
+              return Array.from(byId.values()).slice(0, 10);
+            });
+          })
+          .catch(() => {});
+      } else if (!bridge.isCloudConnected) {
+        hydratedCloudUidRef.current = null;
       }
     },
     []
@@ -419,6 +449,9 @@ export function LockSecurityProvider({ children }: { children: React.ReactNode }
         return { ok: false, error, errorCode };
       }
       setHardwareKeys((prev) => [record, ...prev].slice(0, 10));
+      if (bridgeRef.current.isCloudConnected && bridgeRef.current.userId && db) {
+        void syncHardwareKeyToCloud(db, bridgeRef.current.userId, record).catch(() => {});
+      }
       pushToast({ title: `Clé FIDO2 « ${record.label} » enregistrée`, severity: 'success' });
       return { ok: true, record };
     },
@@ -440,12 +473,16 @@ export function LockSecurityProvider({ children }: { children: React.ReactNode }
       setHardwareKeys((prev) =>
         prev.map((k) => {
           if (k.id === credentialIdOrKeyId || normalize(k.credentialIdBase64) === targetNorm) {
-            return {
+            const updated: HardwareKeyRecord = {
               ...k,
               lastTestedAtIso: result.testedAtIso,
               lastTestVerdict: result.verdict,
               lastSignCount: result.signCount,
             };
+            if (bridgeRef.current.isCloudConnected && bridgeRef.current.userId && db) {
+              void syncHardwareKeyToCloud(db, bridgeRef.current.userId, updated).catch(() => {});
+            }
+            return updated;
           }
           return k;
         })
@@ -468,6 +505,9 @@ export function LockSecurityProvider({ children }: { children: React.ReactNode }
         }
         return next;
       });
+      if (bridgeRef.current.isCloudConnected && bridgeRef.current.userId && db) {
+        void deleteHardwareKeyFromCloud(db, bridgeRef.current.userId, keyId).catch(() => {});
+      }
       pushToast({ title: 'Clé physique retirée', severity: 'info' });
     },
     [pushToast]

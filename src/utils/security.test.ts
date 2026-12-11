@@ -15,6 +15,8 @@ import {
   generateRecoveryCodes,
   generateSecurePassword,
   generateTotp,
+  sealTotpSecret,
+  unsealTotpSecret,
   verifyTotp,
   verifyVaultPassphrase,
 } from './security';
@@ -214,4 +216,22 @@ test('filterRealScoreHistory keeps only real snapshots within selected day windo
 
   const last30 = filterRealScoreHistory([oldSnap, recentSnap], 30, now);
   assert.equal(last30.length, 2);
+});
+
+test('sealTotpSecret seals Base32 TOTP with enc. prefix and rejects wrong passphrase', async () => {
+  const rawSecret = 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP';
+  const passphrase = 'Phrase-Maitresse-TOTP-2026!';
+  const sealed = await sealTotpSecret(rawSecret, passphrase);
+
+  assert.ok(sealed.startsWith('enc.'));
+  assert.ok(sealed.length <= 256);
+  const parts = sealed.split('.');
+  assert.equal(parts.length, 4);
+  assert.ok(parts[1].length >= 12); // salt
+  assert.ok(parts[2].length >= 12); // iv
+  assert.ok(!sealed.includes(rawSecret));
+
+  const unsealed = await unsealTotpSecret(sealed, passphrase);
+  assert.equal(unsealed, rawSecret);
+  assert.equal(await unsealTotpSecret(sealed, 'mauvaise-phrase'), null);
 });

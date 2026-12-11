@@ -1,7 +1,6 @@
 import type { SecurityAlert } from '../types/security';
 
 export const DEFAULT_HUBPERSO_DOMAINS: readonly string[] = [
-  'hubperso.com',
   'securite.hubperso.com',
   'finance.hubperso.com',
   'batchchef.hubperso.com',
@@ -11,9 +10,7 @@ export const DEFAULT_HUBPERSO_DOMAINS: readonly string[] = [
   'driveai.hubperso.com',
   'carai.hubperso.com',
   'emploi.hubperso.com',
-  'memoryai.hubperso.com',
   'univers.hubperso.com',
-  'atelier.hubperso.com',
   'www.hubperso.com',
 ];
 

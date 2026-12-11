@@ -1,8 +1,10 @@
 {
   "firestore": {
+    "database": "vigilys",
     "rules": "firestore.rules"
   },
   "hosting": {
+    "site": "vigilys-hub",
     "public": "dist",
     "ignore": [
       "firebase.json",
@@ -11,9 +13,37 @@
     ],
     "rewrites": [
       {
+        "source": "/.well-known/oauth-protected-resource",
+        "run": {
+          "serviceId": "vigilys-proxy",
+          "region": "us-central1"
+        }
+      },
+      {
+        "source": "/.well-known/oauth-protected-resource/api/mcp",
+        "run": {
+          "serviceId": "vigilys-proxy",
+          "region": "us-central1"
+        }
+      },
+      {
+        "source": "/.well-known/oauth-authorization-server",
+        "run": {
+          "serviceId": "vigilys-proxy",
+          "region": "us-central1"
+        }
+      },
+      {
+        "source": "/.well-known/oauth-*",
+        "run": {
+          "serviceId": "vigilys-proxy",
+          "region": "us-central1"
+        }
+      },
+      {
         "source": "/api/**",
         "run": {
-          "serviceId": "vigilys-api",
+          "serviceId": "vigilys-proxy",
           "region": "us-central1"
         }
       },

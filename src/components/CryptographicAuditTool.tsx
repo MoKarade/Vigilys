@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowUpRight,
@@ -17,6 +17,11 @@ import {
   Upload,
 } from 'lucide-react';
 import { useSecurity } from '../context/SecurityContext';
+import { db } from '../firebase';
+import {
+  loadLatestCryptoAuditFromCloud,
+  syncCryptoAuditToCloud,
+} from '../utils/cloudRegistriesSync';
 import type { ToolTab } from '../types/security';
 import {
   buildCryptographicAuditReportText,
@@ -99,6 +104,7 @@ function getRemediationToolTarget(flowId: string): { tool: ToolTab; label: strin
 
 export function CryptographicAuditTool({ onSelectTool }: CryptographicAuditToolProps) {
   const {
+    user,
     profile,
     vaultItems,
     pinEnabled,
@@ -136,6 +142,37 @@ export function CryptographicAuditTool({ onSelectTool }: CryptographicAuditToolP
   const [verifying, setVerifying] = useState(false);
   const [copiedKey, setCopiedKey] = useState<'merkle' | 'sig' | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const cryptoCloudHydratedRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!isCloudConnected || !user || !db) {
+      cryptoCloudHydratedRef.current = null;
+      return;
+    }
+    if (cryptoCloudHydratedRef.current === user.uid) return;
+    const uid = user.uid;
+    const firestore = db;
+    cryptoCloudHydratedRef.current = uid;
+    void loadLatestCryptoAuditFromCloud(firestore, uid)
+      .then((cloudCert) => {
+        if (cloudCert) {
+          setCertificate((prev) => {
+            if (!prev || cloudCert.auditedAtIso > prev.auditedAtIso) {
+              try {
+                localStorage.setItem(AUDIT_STORAGE_KEY, JSON.stringify(cloudCert));
+              } catch {
+                // ignore
+              }
+              return cloudCert;
+            }
+            return prev;
+          });
+        } else if (certificate) {
+          void syncCryptoAuditToCloud(firestore, uid, certificate).catch(() => {});
+        }
+      })
+      .catch(() => {});
+  }, [certificate, isCloudConnected, user]);
 
   const handleRunAudit = async () => {
     if (running) return;
@@ -175,6 +212,9 @@ export function CryptographicAuditTool({ onSelectTool }: CryptographicAuditToolP
         localStorage.setItem(AUDIT_STORAGE_KEY, JSON.stringify(cert));
       } catch {
         // ignore quota limits
+      }
+      if (isCloudConnected && user && db) {
+        void syncCryptoAuditToCloud(db, user.uid, cert).catch(() => {});
       }
       pushToast({
         title: `Audit E2E signé · ${cert.summary.certifiedCount}/${cert.summary.totalFlows} flux certifiés`,

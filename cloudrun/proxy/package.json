@@ -1,0 +1,15 @@
+{
+  "name": "vigilys-proxy",
+  "version": "2.0.0",
+  "private": true,
+  "description": "Cloud Run proxy & MCP 2025-11-25 server for Vigilys (Node 24 ESM, zero runtime dependencies).",
+  "type": "module",
+  "main": "server.mjs",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node server.mjs",
+    "build:engines": "node build-engines.mjs"
+  }
+}

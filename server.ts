@@ -2,10 +2,10 @@ import 'dotenv/config';
 import crypto from 'node:crypto';
 import type dnsTypes from 'node:dns';
 import dns from 'node:dns/promises';
-import fs from 'node:fs';
 import https from 'node:https';
 import { createRequire } from 'node:module';
 import type net from 'node:net';
+import { Readable } from 'node:stream';
 import type tls from 'node:tls';
 import express from 'express';
 import path from 'node:path';
@@ -50,6 +50,7 @@ import {
   type SentinelEmailCheckResult,
   type SentinelSnapshot,
 } from './src/utils/sentinelEngine.ts';
+import { createVigilysProxyHandler } from './cloudrun/proxy/relais.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -63,34 +64,14 @@ const FIREBASE_JWKS = createRemoteJWKSet(
   )
 );
 
-let cachedDevFirebaseProjectId: string | null | undefined;
-
 function getFirebaseProjectId(): string | null {
   const fromEnv = (
+    process.env.ECOSYSTEM_PROJECT_ID ||
     process.env.FIREBASE_PROJECT_ID ||
     process.env.VITE_FIREBASE_PROJECT_ID ||
     ''
   ).trim();
-  if (fromEnv) return fromEnv;
-
-  if (cachedDevFirebaseProjectId !== undefined) {
-    return cachedDevFirebaseProjectId;
-  }
-  try {
-    const configPath = path.resolve(__dirname, 'firebase-applet-config.json');
-    if (fs.existsSync(configPath)) {
-      const raw = fs.readFileSync(configPath, 'utf8');
-      const parsed = JSON.parse(raw) as { projectId?: unknown };
-      if (typeof parsed.projectId === 'string' && parsed.projectId.trim()) {
-        cachedDevFirebaseProjectId = parsed.projectId.trim();
-        return cachedDevFirebaseProjectId;
-      }
-    }
-  } catch {
-    // Ignore missing or unreadable local Firebase config
-  }
-  cachedDevFirebaseProjectId = null;
-  return null;
+  return fromEnv || null;
 }
 
 interface AuthenticatedRequest extends express.Request {
@@ -398,7 +379,7 @@ app.disable('x-powered-by');
 app.set('trust proxy', 1);
 
 const CSP_HEADER =
-  "default-src 'self'; script-src 'self' 'unsafe-inline' https://apis.google.com https://accounts.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https://lh3.googleusercontent.com https://*.googleusercontent.com; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://api.pwnedpasswords.com https://cloudflare-dns.com https://dns.google; frame-src 'self' https://*.firebaseapp.com https://*.web.app https://accounts.google.com; object-src 'none'; base-uri 'self'; form-action 'self';";
+  "default-src 'self'; script-src 'self' 'unsafe-inline' https://apis.google.com https://accounts.google.com https://www.google.com/recaptcha/ https://www.gstatic.com/recaptcha/; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https://lh3.googleusercontent.com https://*.googleusercontent.com; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://api.pwnedpasswords.com https://cloudflare-dns.com https://dns.google https://www.google.com/recaptcha/; frame-src 'self' https://*.firebaseapp.com https://*.web.app https://accounts.google.com https://www.google.com/recaptcha/; object-src 'none'; base-uri 'self'; form-action 'self';";
 
 // Global Defense-in-Depth Security Headers (iframe-safe: no X-Frame-Options)
 app.use((_req, res, next) => {
@@ -422,6 +403,48 @@ app.use('/api/', (_req, res, next) => {
   res.setHeader('Expires', '0');
   next();
 });
+
+const proxyHandler = createVigilysProxyHandler();
+
+app.all(
+  [
+    '/.well-known/oauth-protected-resource',
+    '/.well-known/oauth-protected-resource/api/mcp',
+    '/.well-known/oauth-authorization-server',
+    '/api/mcp',
+    '/api/mcp/*',
+    '/api/ai/generate',
+  ],
+  async (req, res) => {
+    try {
+      const chunks: Buffer[] = [];
+      for await (const chunk of req) {
+        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+      }
+      const rawBody = chunks.length > 0 ? Buffer.concat(chunks) : undefined;
+      const headers = new Headers();
+      for (const [k, v] of Object.entries(req.headers)) {
+        if (v !== undefined) headers.set(k, Array.isArray(v) ? v.join(', ') : String(v));
+      }
+      const method = req.method.toUpperCase();
+      const webReq = new Request(new URL(req.originalUrl || req.url, 'http://relais.local'), {
+        method,
+        headers,
+        body: method === 'GET' || method === 'HEAD' || method === 'OPTIONS' ? undefined : rawBody,
+      });
+      const webRes = await proxyHandler(webReq);
+      webRes.headers.forEach((v: string, k: string) => res.setHeader(k, v));
+      res.status(webRes.status);
+      if (!webRes.body || method === 'HEAD') {
+        res.end();
+        return;
+      }
+      Readable.fromWeb(webRes.body as unknown as import('node:stream/web').ReadableStream).pipe(res);
+    } catch {
+      res.status(500).json({ error: 'Erreur proxy MCP/AI.' });
+    }
+  },
+);
 
 app.use(express.json({ limit: '64kb' }));
 
@@ -1407,7 +1430,8 @@ function ensureFirebaseAdmin(): boolean {
 function getAdminDb() {
   if (!ensureFirebaseAdmin()) return null;
   try {
-    return getAdminFirestore();
+    const dbId = (process.env.FIRESTORE_DB_ID || 'vigilys').trim() || 'vigilys';
+    return getAdminFirestore(getApps()[0], dbId);
   } catch {
     return null;
   }
@@ -1418,7 +1442,7 @@ function ensureWebPushVapid(): boolean {
   if (vapidConfigured) return true;
   const pub = (process.env.VAPID_PUBLIC_KEY || '').trim();
   const priv = (process.env.VAPID_PRIVATE_KEY || '').trim();
-  const subject = (process.env.VAPID_SUBJECT || 'mailto:marc.richard4@gmail.com').trim();
+  const subject = (process.env.VAPID_SUBJECT || 'mailto:security@vigilys.local').trim();
   if (!pub || !priv) return false;
   try {
     webpush.setVapidDetails(subject, pub, priv);

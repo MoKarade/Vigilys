@@ -19,7 +19,7 @@ import type { DecisionTriageVerdict } from '../../utils/darkwebParser';
 import { buildAlertForensics } from '../../utils/forensics';
 import { formatIncidentReportText } from '../../utils/monitoring';
 import { explainAlertInPlainFrench } from '../../utils/plainFrench';
-import { safeApiFetchJson } from '../../utils/safeApi';
+import { triageAlertsViaAiProxy } from '../../utils/aiProxyClient';
 import { DarkWebTimelineModule } from '../DarkWebTimelineModule';
 import { PlainExplanationCard } from '../PlainExplanationCard';
 
@@ -143,25 +143,16 @@ export function JournalView(_props: JournalViewProps) {
     if (!alert) return;
     setTriagingAlertId(alertId);
     try {
-      const result = await safeApiFetchJson<{ verdicts?: DecisionTriageVerdict[] }>(
-        '/api/security/triage',
+      const result = await triageAlertsViaAiProxy([
         {
-          method: 'POST',
-          requireSession: true,
-          body: {
-            items: [
-              {
-                id: alert.id,
-                title: alert.title,
-                source: alert.source,
-                identifier: alert.identifier,
-                detail: alert.remediation,
-                exposedData: alert.exposedData,
-              },
-            ],
-          },
-        }
-      );
+          id: alert.id,
+          title: alert.title,
+          source: alert.source,
+          identifier: alert.identifier,
+          detail: alert.remediation,
+          exposedData: alert.exposedData,
+        },
+      ]);
       if (!result.ok) {
         pushToast({
           title: result.error || `Erreur triage (${result.status})`,
@@ -169,8 +160,8 @@ export function JournalView(_props: JournalViewProps) {
         });
         return;
       }
-      const verdict = Array.isArray(result.data?.verdicts)
-        ? (result.data.verdicts[0] as DecisionTriageVerdict | undefined)
+      const verdict = Array.isArray(result.verdicts)
+        ? (result.verdicts[0] as DecisionTriageVerdict | undefined)
         : undefined;
       if (verdict) {
         setAlertVerdicts((prev) => ({ ...prev, [alertId]: verdict }));

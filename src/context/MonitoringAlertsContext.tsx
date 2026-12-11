@@ -61,6 +61,14 @@ import {
 } from '../utils/monitoring';
 import { useLockSecurity } from './LockSecurityContext';
 import { useToastUi } from './ToastUiContext';
+import {
+  deleteControlCenterItemFromCloud,
+  loadControlCenterFromCloud,
+  loadExternalProofsFromCloud,
+  syncControlCenterAppToCloud,
+  syncControlCenterDeviceToCloud,
+  syncExternalProofToCloud,
+} from '../utils/cloudRegistriesSync';
 
 const LOCAL_STORAGE_KEY = 'vigilys_human_v2';
 const MONITORING_STORAGE_KEY = 'vigilys_monitoring_v1';
@@ -120,6 +128,7 @@ export interface MonitoringAlertsContextValue {
   liveAlertBanner: SecurityAlert | null;
   focusedAlertId: string | null;
   radioSilence: RadioSilenceState;
+  setRadioSilence: React.Dispatch<React.SetStateAction<RadioSilenceState>>;
   radioSilenceBusy: boolean;
   revokedGoogleScopes: GoogleServiceId[];
   setRevokedGoogleScopes: React.Dispatch<React.SetStateAction<GoogleServiceId[]>>;
@@ -320,9 +329,74 @@ export function MonitoringAlertsProvider({ children }: { children: React.ReactNo
     realtimeAlertsEnabled: true,
     activeGoogleScopes: [],
   });
+  const hydratedCloudUidRef = useRef<string | null>(null);
 
   const syncMonitoringAuthBridge = useCallback((bridge: MonitoringAuthBridge) => {
     bridgeRef.current = bridge;
+    if (bridge.isCloudConnected && bridge.user && db && hydratedCloudUidRef.current !== bridge.user.uid) {
+      const uid = bridge.user.uid;
+      const firestore = db;
+      hydratedCloudUidRef.current = uid;
+      void loadExternalProofsFromCloud(firestore, uid)
+        .then((cloudProofs) => {
+          setExternalSecurityProofs((prev) => {
+            const merged = { ...prev, ...cloudProofs };
+            for (const [k, v] of Object.entries(prev)) {
+              if (!cloudProofs[k]) {
+                void syncExternalProofToCloud(firestore, uid, v).catch(() => {});
+              }
+            }
+            return merged;
+          });
+        })
+        .catch(() => {});
+      void loadControlCenterFromCloud(firestore, uid)
+        .then(({ apps, devices }) => {
+          if (apps.length > 0) {
+            setManagedAppAccess((prev) => {
+              const byId = new Map<string, ManagedAppAccess>();
+              for (const a of apps) byId.set(a.id, a);
+              for (const a of prev) {
+                if (!byId.has(a.id)) {
+                  byId.set(a.id, a);
+                  void syncControlCenterAppToCloud(firestore, uid, a).catch(() => {});
+                }
+              }
+              return Array.from(byId.values()).slice(0, 50);
+            });
+          } else {
+            setManagedAppAccess((prev) => {
+              for (const a of prev) {
+                void syncControlCenterAppToCloud(firestore, uid, a).catch(() => {});
+              }
+              return prev;
+            });
+          }
+          if (devices.length > 0) {
+            setManagedDevices((prev) => {
+              const byId = new Map<string, ManagedDeviceSession>();
+              for (const d of devices) byId.set(d.id, d);
+              for (const d of prev) {
+                if (!byId.has(d.id)) {
+                  byId.set(d.id, d);
+                  void syncControlCenterDeviceToCloud(firestore, uid, d).catch(() => {});
+                }
+              }
+              return Array.from(byId.values()).slice(0, 30);
+            });
+          } else {
+            setManagedDevices((prev) => {
+              for (const d of prev) {
+                void syncControlCenterDeviceToCloud(firestore, uid, d).catch(() => {});
+              }
+              return prev;
+            });
+          }
+        })
+        .catch(() => {});
+    } else if (!bridge.isCloudConnected) {
+      hydratedCloudUidRef.current = null;
+    }
     setBridgeMeta((prev) => {
       if (
         prev.realtimeAlertsEnabled === bridge.realtimeAlertsEnabled &&
@@ -377,6 +451,12 @@ export function MonitoringAlertsProvider({ children }: { children: React.ReactNo
     } catch {
       // ignore
     }
+    const { isCloudConnected, user } = bridgeRef.current;
+    if (isCloudConnected && user && db && hydratedCloudUidRef.current === user.uid) {
+      for (const app of managedAppAccess.slice(0, 30)) {
+        void syncControlCenterAppToCloud(db, user.uid, app).catch(() => {});
+      }
+    }
   }, [managedAppAccess]);
 
   useEffect(() => {
@@ -384,6 +464,12 @@ export function MonitoringAlertsProvider({ children }: { children: React.ReactNo
       localStorage.setItem(MANAGED_DEVICES_STORAGE_KEY, JSON.stringify(managedDevices));
     } catch {
       // ignore
+    }
+    const { isCloudConnected, user } = bridgeRef.current;
+    if (isCloudConnected && user && db && hydratedCloudUidRef.current === user.uid) {
+      for (const dev of managedDevices.slice(0, 20)) {
+        void syncControlCenterDeviceToCloud(db, user.uid, dev).catch(() => {});
+      }
     }
   }, [managedDevices]);
 
@@ -755,6 +841,10 @@ export function MonitoringAlertsProvider({ children }: { children: React.ReactNo
 
   const removeManagedAppAccess = useCallback((appId: string) => {
     setManagedAppAccess((prev) => prev.filter((a) => a.id !== appId));
+    const { isCloudConnected, user } = bridgeRef.current;
+    if (isCloudConnected && user && db) {
+      void deleteControlCenterItemFromCloud(db, user.uid, appId).catch(() => {});
+    }
   }, []);
 
   const verifyAccountSecurityViaGmail = useCallback(
@@ -778,6 +868,10 @@ export function MonitoringAlertsProvider({ children }: { children: React.ReactNo
           ...prev,
           [res.proof.normalizedKey]: res.proof,
         }));
+        const { isCloudConnected, user } = bridgeRef.current;
+        if (isCloudConnected && user && db) {
+          void syncExternalProofToCloud(db, user.uid, res.proof).catch(() => {});
+        }
         pushToast({
           title: res.proof.verified
             ? `Preuve Gmail vérifiée pour ${serviceName}`
@@ -843,6 +937,10 @@ export function MonitoringAlertsProvider({ children }: { children: React.ReactNo
 
   const removeManagedDevice = useCallback((deviceId: string) => {
     setManagedDevices((prev) => prev.filter((d) => d.isCurrent || d.id !== deviceId));
+    const { isCloudConnected, user } = bridgeRef.current;
+    if (isCloudConnected && user && db) {
+      void deleteControlCenterItemFromCloud(db, user.uid, deviceId).catch(() => {});
+    }
   }, []);
 
   const value = useMemo<MonitoringAlertsContextValue>(
@@ -856,6 +954,7 @@ export function MonitoringAlertsProvider({ children }: { children: React.ReactNo
       liveAlertBanner,
       focusedAlertId,
       radioSilence,
+      setRadioSilence,
       radioSilenceBusy,
       revokedGoogleScopes,
       setRevokedGoogleScopes,
@@ -898,6 +997,7 @@ export function MonitoringAlertsProvider({ children }: { children: React.ReactNo
       liveAlertBanner,
       focusedAlertId,
       radioSilence,
+      setRadioSilence,
       radioSilenceBusy,
       revokedGoogleScopes,
       managedDevices,

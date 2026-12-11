@@ -29,15 +29,17 @@ function makeDomain(overrides: Partial<SentinelDomainCheckResult> = {}): Sentine
   };
 }
 
-test('DEFAULT_HUBPERSO_DOMAINS includes all 14 active hubperso.com hosts and excludes dead tunnels', () => {
+test('DEFAULT_HUBPERSO_DOMAINS includes all 11 active hubperso.com hosts and excludes dead tunnels and retired domains', () => {
   assert.ok(DEFAULT_HUBPERSO_DOMAINS.includes('securite.hubperso.com'));
   assert.ok(DEFAULT_HUBPERSO_DOMAINS.includes('finance.hubperso.com'));
   assert.ok(DEFAULT_HUBPERSO_DOMAINS.includes('univers.hubperso.com'));
-  assert.ok(DEFAULT_HUBPERSO_DOMAINS.includes('atelier.hubperso.com'));
+  assert.equal(DEFAULT_HUBPERSO_DOMAINS.includes('hubperso.com'), false);
+  assert.equal(DEFAULT_HUBPERSO_DOMAINS.includes('memoryai.hubperso.com'), false);
+  assert.equal(DEFAULT_HUBPERSO_DOMAINS.includes('atelier.hubperso.com'), false);
   assert.equal(DEFAULT_HUBPERSO_DOMAINS.includes('hub.hubperso.com'), false);
   assert.equal(DEFAULT_HUBPERSO_DOMAINS.includes('ia.hubperso.com'), false);
   assert.equal(DEFAULT_HUBPERSO_DOMAINS.includes('api.hubperso.com'), false);
-  assert.equal(DEFAULT_HUBPERSO_DOMAINS.length, 14);
+  assert.equal(DEFAULT_HUBPERSO_DOMAINS.length, 11);
 });
 
 test('normalizeSentinelDomain strips protocol/path and rejects private targets', () => {

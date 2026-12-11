@@ -32,9 +32,8 @@ cp .env.example .env
   - `GEMINI_API_KEY` *(optionnel)* : active les analyses avancées côté backend. Ne doit jamais être exposée côté client ni commitée dans Git.
   - `VIGILYS_SESSION_SECRET` *(optionnel en dev, recommandé en prod)* : secret HMAC-SHA256 pour signer les jetons de session API éphémères (sans cette variable, une clé aléatoire 256 bits en mémoire est générée au démarrage).
 - **Client Firebase (`VITE_FIREBASE_*`, optionnelles)** :
-  - `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_PROJECT_ID`, `VITE_FIREBASE_STORAGE_BUCKET`, `VITE_FIREBASE_MESSAGING_SENDER_ID`, `VITE_FIREBASE_APP_ID`.
+  - `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_PROJECT_ID`, `VITE_FIREBASE_STORAGE_BUCKET`, `VITE_FIREBASE_MESSAGING_SENDER_ID`, `VITE_FIREBASE_APP_ID`, `VITE_FIRESTORE_DB_ID` (défaut `vigilys`), `VITE_RECAPTCHA_SITE_KEY` (App Check).
   - Sans configuration Firebase valide, Vigilys démarre automatiquement en **mode local hors-ligne** (aucune donnée envoyée vers le cloud).
-  - Le fichier [`firebase-applet-config.json`](./firebase-applet-config.json) est volontairement livré avec des valeurs vides (`""`) afin qu'aucun identifiant ni clé de projet ne soit figé dans le dépôt.
 
 ### 3. Configuration Firebase & Google OAuth
 

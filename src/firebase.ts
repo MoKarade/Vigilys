@@ -1,4 +1,5 @@
 import { initializeApp, type FirebaseApp } from 'firebase/app';
+import { initializeAppCheck, ReCaptchaV3Provider, type AppCheck } from 'firebase/app-check';
 import {
   getAuth,
   GoogleAuthProvider,
@@ -8,7 +9,6 @@ import {
   type User,
 } from 'firebase/auth';
 import { getFirestore, type Firestore } from 'firebase/firestore';
-import fallbackAppletConfig from '../firebase-applet-config.json';
 import { registerAuthTokenProvider } from './utils/safeApi';
 
 export const GOOGLE_WORKSPACE_SCOPES = [
@@ -28,7 +28,8 @@ interface ResolvedFirebaseConfig {
   storageBucket?: string;
   messagingSenderId?: string;
   appId?: string;
-  firestoreDatabaseId?: string;
+  firestoreDatabaseId: string;
+  recaptchaSiteKey?: string;
 }
 
 function isRealConfigValue(val: unknown): val is string {
@@ -62,6 +63,11 @@ function resolveFirebaseConfig(): ResolvedFirebaseConfig | null {
     isRealConfigValue(env.VITE_FIREBASE_API_KEY) &&
     isRealConfigValue(env.VITE_FIREBASE_PROJECT_ID)
   ) {
+    const dbId = isRealConfigValue(env.VITE_FIRESTORE_DB_ID)
+      ? env.VITE_FIRESTORE_DB_ID.trim()
+      : isRealConfigValue(env.VITE_FIREBASE_DATABASE_ID)
+        ? env.VITE_FIREBASE_DATABASE_ID.trim()
+        : 'vigilys';
     return {
       apiKey: env.VITE_FIREBASE_API_KEY.trim(),
       authDomain: isRealConfigValue(env.VITE_FIREBASE_AUTH_DOMAIN)
@@ -77,25 +83,9 @@ function resolveFirebaseConfig(): ResolvedFirebaseConfig | null {
       appId: isRealConfigValue(env.VITE_FIREBASE_APP_ID)
         ? env.VITE_FIREBASE_APP_ID.trim()
         : undefined,
-      firestoreDatabaseId: isRealConfigValue(env.VITE_FIREBASE_DATABASE_ID)
-        ? env.VITE_FIREBASE_DATABASE_ID.trim()
-        : undefined,
-    };
-  }
-
-  const fb = fallbackAppletConfig as Partial<ResolvedFirebaseConfig> | undefined;
-  if (fb && isRealConfigValue(fb.apiKey) && isRealConfigValue(fb.projectId)) {
-    return {
-      apiKey: fb.apiKey.trim(),
-      authDomain: isRealConfigValue(fb.authDomain) ? fb.authDomain.trim() : undefined,
-      projectId: fb.projectId.trim(),
-      storageBucket: isRealConfigValue(fb.storageBucket) ? fb.storageBucket.trim() : undefined,
-      messagingSenderId: isRealConfigValue(fb.messagingSenderId)
-        ? fb.messagingSenderId.trim()
-        : undefined,
-      appId: isRealConfigValue(fb.appId) ? fb.appId.trim() : undefined,
-      firestoreDatabaseId: isRealConfigValue(fb.firestoreDatabaseId)
-        ? fb.firestoreDatabaseId.trim()
+      firestoreDatabaseId: dbId || 'vigilys',
+      recaptchaSiteKey: isRealConfigValue(env.VITE_RECAPTCHA_SITE_KEY)
+        ? env.VITE_RECAPTCHA_SITE_KEY.trim()
         : undefined,
     };
   }
@@ -108,20 +98,30 @@ const resolvedConfig = resolveFirebaseConfig();
 let firebaseApp: FirebaseApp | null = null;
 let firestoreDb: Firestore | null = null;
 let firebaseAuth: Auth | null = null;
+let firebaseAppCheck: AppCheck | null = null;
 
 if (resolvedConfig) {
   try {
-    const { firestoreDatabaseId, ...appOptions } = resolvedConfig;
+    const { firestoreDatabaseId, recaptchaSiteKey, ...appOptions } = resolvedConfig;
     firebaseApp = initializeApp(appOptions);
-    firestoreDb = firestoreDatabaseId
-      ? getFirestore(firebaseApp, firestoreDatabaseId)
-      : getFirestore(firebaseApp);
+    if (recaptchaSiteKey && typeof window !== 'undefined') {
+      try {
+        firebaseAppCheck = initializeAppCheck(firebaseApp, {
+          provider: new ReCaptchaV3Provider(recaptchaSiteKey),
+          isTokenAutoRefreshEnabled: true,
+        });
+      } catch (appCheckErr) {
+        console.warn('App Check non initialisé :', appCheckErr);
+      }
+    }
+    firestoreDb = getFirestore(firebaseApp, firestoreDatabaseId || 'vigilys');
     firebaseAuth = getAuth(firebaseApp);
   } catch (err) {
     console.warn('Firebase non initialisé (mode local actif) :', err);
     firebaseApp = null;
     firestoreDb = null;
     firebaseAuth = null;
+    firebaseAppCheck = null;
   }
 }
 
@@ -129,6 +129,7 @@ export const isFirebaseConfigured: boolean = Boolean(firebaseApp && firestoreDb 
 export const app: FirebaseApp | null = firebaseApp;
 export const db: Firestore | null = firestoreDb;
 export const auth: Auth | null = firebaseAuth;
+export const appCheck: AppCheck | null = firebaseAppCheck;
 
 // Basic Google provider: strictly profile + email, zero Workspace scopes
 export const googleBasicProvider = new GoogleAuthProvider();

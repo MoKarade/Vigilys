@@ -37,6 +37,7 @@ export interface SecurityContextValue
       | 'setAlerts'
       | 'seenAlertIdsRef'
       | 'setMonitoringSettings'
+      | 'setRadioSilence'
       | 'setRevokedGoogleScopes'
       | 'setManagedAppAccess'
       | 'syncMonitoringAuthBridge'
