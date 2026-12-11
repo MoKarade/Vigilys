@@ -1,14 +1,19 @@
-import React, { Suspense, lazy, useRef } from 'react';
+import React, { Suspense, lazy, useRef, useState } from 'react';
 import {
+  ChevronDown,
+  ChevronUp,
   EyeOff,
   FileCheck2,
   KeyRound,
   Link2,
   Loader2,
   Lock,
+  Shield,
   Wifi,
 } from 'lucide-react';
-import type { ToolTab } from '../../types/security';
+import type { NavSection, ToolTab } from '../../types/security';
+import { TOOL_PLAIN_GUIDES } from '../../utils/plainFrench';
+import { PlainExplanationCard } from '../PlainExplanationCard';
 
 const PasswordTool = lazy(() =>
   import('../tools/PasswordTool').then((m) => ({ default: m.PasswordTool }))
@@ -32,19 +37,27 @@ const PrivacyTool = lazy(() =>
 interface ToolsViewProps {
   activeTool: ToolTab;
   onChangeTool: (tab: ToolTab) => void;
+  onNavigate?: (section: NavSection, tool?: ToolTab) => void;
 }
 
-const TOOL_TABS: Array<{
+const DAILY_TOOL_TABS: Array<{
   id: ToolTab;
   label: string;
   icon: React.ComponentType<{ className?: string }>;
 }> = [
+  { id: 'phishing', label: 'Vérifier un lien', icon: Link2 },
+  { id: 'vault', label: 'Codes & coffre', icon: Lock },
   { id: 'passwords', label: 'Mots de passe', icon: KeyRound },
-  { id: 'vault', label: 'Coffre & 2FA', icon: Lock },
-  { id: 'phishing', label: 'Liens & Sites', icon: Link2 },
-  { id: 'network', label: 'Réseau & VPN', icon: Wifi },
-  { id: 'files', label: 'Fichiers', icon: FileCheck2 },
-  { id: 'privacy', label: 'Vie privée', icon: EyeOff },
+  { id: 'network', label: 'Mes 17 sites', icon: Wifi },
+];
+
+const ADVANCED_TOOL_TABS: Array<{
+  id: ToolTab;
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+}> = [
+  { id: 'privacy', label: 'Vie privée & courtiers', icon: EyeOff },
+  { id: 'files', label: 'Nettoyer un fichier', icon: FileCheck2 },
 ];
 
 function ToolLoadingFallback() {
@@ -60,8 +73,16 @@ function ToolLoadingFallback() {
   );
 }
 
-export function ToolsView({ activeTool, onChangeTool }: ToolsViewProps) {
+export function ToolsView({ activeTool, onChangeTool, onNavigate }: ToolsViewProps) {
+  const [showAdvanced, setShowAdvanced] = useState(
+    activeTool === 'privacy' || activeTool === 'files'
+  );
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const isAdvancedSelected = activeTool === 'privacy' || activeTool === 'files';
+  const visibleTabs =
+    showAdvanced || isAdvancedSelected
+      ? [...DAILY_TOOL_TABS, ...ADVANCED_TOOL_TABS]
+      : DAILY_TOOL_TABS;
 
   const handleTabKeyDown = (
     event: React.KeyboardEvent<HTMLButtonElement>,
@@ -77,57 +98,91 @@ export function ToolsView({ activeTool, onChangeTool }: ToolsViewProps) {
     }
     event.preventDefault();
     let nextIdx = idx;
-    if (event.key === 'ArrowRight') nextIdx = (idx + 1) % TOOL_TABS.length;
-    else if (event.key === 'ArrowLeft') nextIdx = (idx - 1 + TOOL_TABS.length) % TOOL_TABS.length;
+    if (event.key === 'ArrowRight') nextIdx = (idx + 1) % visibleTabs.length;
+    else if (event.key === 'ArrowLeft') nextIdx = (idx - 1 + visibleTabs.length) % visibleTabs.length;
     else if (event.key === 'Home') nextIdx = 0;
-    else if (event.key === 'End') nextIdx = TOOL_TABS.length - 1;
-    onChangeTool(TOOL_TABS[nextIdx].id);
+    else if (event.key === 'End') nextIdx = visibleTabs.length - 1;
+    onChangeTool(visibleTabs[nextIdx].id);
     tabRefs.current[nextIdx]?.focus();
   };
 
+  const guide = TOOL_PLAIN_GUIDES[activeTool];
+
   return (
-    <div className="space-y-8">
-      {/* 6 Flat Accessible Tool Tabs */}
-      <div
-        role="tablist"
-        aria-label="Outils de sécurité"
-        className="flex items-center gap-5 sm:gap-6 border-b border-[var(--border-subtle)] overflow-x-auto px-1"
-      >
-        {TOOL_TABS.map((t, idx) => {
-          const Icon = t.icon;
-          const selected = activeTool === t.id;
-          return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-subtle)] pb-2">
+        <div
+          role="tablist"
+          aria-label="Outils du quotidien"
+          className="flex items-center gap-4 sm:gap-5 overflow-x-auto px-1"
+        >
+          {visibleTabs.map((t, idx) => {
+            const Icon = t.icon;
+            const selected = activeTool === t.id;
+            return (
+              <button
+                key={t.id}
+                ref={(el) => {
+                  tabRefs.current[idx] = el;
+                }}
+                id={`tool-tab-${t.id}`}
+                role="tab"
+                type="button"
+                tabIndex={selected ? 0 : -1}
+                aria-selected={selected}
+                aria-controls={`tool-panel-${t.id}`}
+                onClick={() => onChangeTool(t.id)}
+                onKeyDown={(e) => handleTabKeyDown(e, idx)}
+                className={`relative pb-2 inline-flex items-center gap-1.5 text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] rounded ${
+                  selected
+                    ? 'text-[var(--text-primary)]'
+                    : 'text-[var(--text-muted)] hover:text-[var(--text-secondary)]'
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>{t.label}</span>
+                {selected && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute bottom-0 inset-x-0 h-[2px] rounded-full bg-[var(--accent)]"
+                  />
+                )}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0">
+          {onNavigate && (
             <button
-              key={t.id}
-              ref={(el) => {
-                tabRefs.current[idx] = el;
-              }}
-              id={`tool-tab-${t.id}`}
-              role="tab"
               type="button"
-              tabIndex={selected ? 0 : -1}
-              aria-selected={selected}
-              aria-controls={`tool-panel-${t.id}`}
-              onClick={() => onChangeTool(t.id)}
-              onKeyDown={(e) => handleTabKeyDown(e, idx)}
-              className={`relative pb-3 inline-flex items-center gap-1.5 text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] rounded ${
-                selected
-                  ? 'text-[var(--text-primary)]'
-                  : 'text-[var(--text-muted)] hover:text-[var(--text-secondary)]'
-              }`}
+              onClick={() => onNavigate('connect')}
+              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium border border-[var(--border-strong)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
             >
-              <Icon className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>{t.label}</span>
-              {selected && (
-                <span
-                  aria-hidden="true"
-                  className="absolute bottom-0 inset-x-0 h-[2px] rounded-full bg-[var(--accent)]"
-                />
-              )}
+              <Shield className="w-3 h-3 text-[var(--accent)]" aria-hidden="true" />
+              <span>Mes comptes</span>
             </button>
-          );
-        })}
+          )}
+          <button
+            type="button"
+            onClick={() => setShowAdvanced((v) => !v)}
+            className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-medium bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+          >
+            <span>{showAdvanced || isAdvancedSelected ? 'Moins d’outils' : 'Plus d’outils'}</span>
+            {showAdvanced || isAdvancedSelected ? (
+              <ChevronUp className="w-3 h-3" aria-hidden="true" />
+            ) : (
+              <ChevronDown className="w-3 h-3" aria-hidden="true" />
+            )}
+          </button>
+        </div>
       </div>
+
+      <PlainExplanationCard
+        title={guide.titleFr}
+        purpose={guide.purposeFr}
+        impact={guide.impactFr}
+      />
 
       <div
         id={`tool-panel-${activeTool}`}

@@ -2,7 +2,6 @@ import React, { Suspense, lazy, useRef, useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import { AppTutorialModal } from './components/AppTutorialModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { FlowBridgeBar } from './components/FlowBridgeBar';
 import { Layout } from './components/Layout';
 import { DashboardView } from './components/views/DashboardView';
 import { SecurityProvider } from './context/SecurityContext';
@@ -23,8 +22,8 @@ const ToolsView = lazy(() =>
 
 const HUB_TABS: Array<{ id: 'connect' | 'control' | 'journal'; label: string }> = [
   { id: 'connect', label: 'Mes comptes' },
-  { id: 'control', label: 'Accès' },
-  { id: 'journal', label: 'Fuites & alertes' },
+  { id: 'control', label: 'Appareils & accès' },
+  { id: 'journal', label: 'Alertes' },
 ];
 
 function ViewLoadingFallback() {
@@ -138,12 +137,6 @@ export default function App() {
               {activeSection === 'journal' && <JournalView onNavigate={handleNavigate} />}
             </Suspense>
           </div>
-
-          <FlowBridgeBar
-            activeSection={activeSection}
-            activeTool={activeTool}
-            onNavigate={handleNavigate}
-          />
         </div>
       );
     }
@@ -152,13 +145,12 @@ export default function App() {
       return (
         <div className="vigilys-view-glide">
           <Suspense fallback={<ViewLoadingFallback />}>
-            <ToolsView activeTool={activeTool} onChangeTool={setActiveTool} />
+            <ToolsView
+              activeTool={activeTool}
+              onChangeTool={setActiveTool}
+              onNavigate={handleNavigate}
+            />
           </Suspense>
-          <FlowBridgeBar
-            activeSection="tools"
-            activeTool={activeTool}
-            onNavigate={handleNavigate}
-          />
         </div>
       );
     }
@@ -178,6 +170,7 @@ export default function App() {
       <SecurityProvider>
         <Layout
           activeSection={activeSection}
+          activeTool={activeTool}
           onNavigate={handleNavigate}
           onOpenTutorial={() => setTutorialOpen(true)}
         >

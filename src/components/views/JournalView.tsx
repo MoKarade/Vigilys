@@ -20,9 +20,11 @@ import type { NavSection, ToolTab } from '../../types/security';
 import type { DecisionTriageVerdict } from '../../utils/darkwebParser';
 import { buildAlertForensics } from '../../utils/forensics';
 import { formatIncidentReportText } from '../../utils/monitoring';
+import { explainAlertInPlainFrench } from '../../utils/plainFrench';
 import { safeApiFetchJson } from '../../utils/safeApi';
 import { generateWeeklyReportMarkdown } from '../../utils/security';
 import { DarkWebTimelineModule } from '../DarkWebTimelineModule';
+import { PlainExplanationCard } from '../PlainExplanationCard';
 
 type JournalTab = 'darkweb' | 'alerts';
 
@@ -35,8 +37,8 @@ const JOURNAL_TABS: Array<{
   label: string;
   icon: React.ComponentType<{ className?: string }>;
 }> = [
-  { id: 'darkweb', label: 'Dark Web & Chronologie', icon: Radar },
   { id: 'alerts', label: 'Alertes', icon: ShieldAlert },
+  { id: 'darkweb', label: 'Recherche de fuites', icon: Radar },
 ];
 
 export function JournalView({ onNavigate }: JournalViewProps) {
@@ -56,7 +58,7 @@ export function JournalView({ onNavigate }: JournalViewProps) {
     pushToast,
   } = useSecurity();
 
-  const [tab, setTab] = useState<JournalTab>('darkweb');
+  const [tab, setTab] = useState<JournalTab>('alerts');
   const [expandedAlertId, setExpandedAlertId] = useState<string | null>(null);
   const [showResolved, setShowResolved] = useState(false);
   const [alertVerdicts, setAlertVerdicts] = useState<Record<string, DecisionTriageVerdict>>({});
@@ -214,7 +216,7 @@ export function JournalView({ onNavigate }: JournalViewProps) {
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <h1 className="font-display text-2xl sm:text-3xl font-medium text-[var(--text-primary)]">
-          Fuites &amp; Alertes
+          Vos alertes
         </h1>
         <div className="flex items-center gap-2">
           <button
@@ -247,10 +249,16 @@ export function JournalView({ onNavigate }: JournalViewProps) {
         </div>
       </div>
 
+      <PlainExplanationCard
+        title="Vos alertes expliquées simplement"
+        purpose="Chaque alerte indique en mots simples ce qui s’est passé, le risque réel et ce qu’il faut faire."
+        impact="Vous savez tout de suite s’il y a un danger pour vos comptes ou vos sites."
+      />
+
       {/* 2-Tab Underline Navigation with Keyboard Support */}
       <div
         role="tablist"
-        aria-label="Sections Fuites et Alertes"
+        aria-label="Sections Alertes et Recherche"
         className="flex items-center gap-6 border-b border-[var(--border-subtle)]"
       >
         {JOURNAL_TABS.map((t, idx) => {
@@ -321,8 +329,8 @@ export function JournalView({ onNavigate }: JournalViewProps) {
           {!canUseAiTriage && visibleAlerts.length > 0 && (
             <p className="text-xs text-[var(--text-muted)] rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-2.5">
               {!isCloudConnected
-                ? 'Connectez votre compte Google pour activer l’analyse IA (Gemini) des alertes. L’analyse locale reste disponible à 100%.'
-                : 'L’analyse IA (Gemini) n’est pas configurée sur ce serveur. L’analyse locale reste disponible à 100%.'}
+                ? 'Connectez votre compte Google pour activer l’aide automatique sur chaque alerte.'
+                : 'Les vérifications locales restent actives à 100 % sur votre appareil.'}
             </p>
           )}
 
@@ -338,6 +346,7 @@ export function JournalView({ onNavigate }: JournalViewProps) {
               {visibleAlerts.map((alert) => {
                 const isExpanded = expandedAlertId === alert.id;
                 const dossier = forensicsByAlertId.get(alert.id) ?? buildAlertForensics(alert);
+                const plain = explainAlertInPlainFrench(alert);
                 const resolved = alert.status === 'resolved';
                 const verdict = alertVerdicts[alert.id];
 
@@ -359,7 +368,7 @@ export function JournalView({ onNavigate }: JournalViewProps) {
                           className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 ${
                             resolved
                               ? 'bg-[#0F7A57]/12 dark:bg-[#38C693]/15 text-[var(--accent)]'
-                              : alert.severity === 'critical'
+                              : plain.urgencyFr === 'Urgent'
                                 ? 'bg-[#B93822]/12 dark:bg-[#E05A47]/15 text-[var(--danger)]'
                                 : 'bg-[#8F5A0C]/12 dark:bg-[#E8A849]/15 text-[#8F5A0C] dark:text-[#E8A849]'
                           }`}
@@ -372,10 +381,10 @@ export function JournalView({ onNavigate }: JournalViewProps) {
                         </span>
                         <div className="min-w-0 flex-1">
                           <p className="text-sm font-semibold text-[var(--text-primary)] truncate">
-                            {alert.title}
+                            {plain.headlineFr}
                           </p>
-                          <p className="text-[11px] font-mono text-[var(--text-muted)] truncate">
-                            {dossier.who} · {dossier.when} · Gravité {dossier.severityScore}/100
+                          <p className="text-xs text-[var(--text-muted)] truncate">
+                            {plain.urgencyFr} · {alert.identifier || dossier.who} · {dossier.when}
                           </p>
                         </div>
                         <span className="text-[var(--text-muted)] shrink-0">
@@ -391,8 +400,8 @@ export function JournalView({ onNavigate }: JournalViewProps) {
                         <button
                           type="button"
                           onClick={() => void updateAlertStatus(alert.id, 'resolved')}
-                          aria-label={`Marquer comme résolue : ${alert.title}`}
-                          title="Marquer comme résolue"
+                          aria-label={`Marquer comme réglée : ${plain.headlineFr}`}
+                          title="Marquer comme réglée"
                           className="w-9 h-9 rounded-full inline-flex items-center justify-center bg-[var(--bg-elevated)] border border-[var(--border-strong)] text-[var(--accent)] hover:bg-[var(--accent)] hover:text-[var(--accent-contrast)] transition-colors shrink-0 cursor-pointer"
                         >
                           <Check className="w-4 h-4" aria-hidden="true" />
@@ -401,155 +410,111 @@ export function JournalView({ onNavigate }: JournalViewProps) {
                     </div>
 
                     {isExpanded && (
-                      <div className="px-4 pb-5 pt-3 border-t border-[var(--border-subtle)] space-y-5">
-                        <div className="flex flex-wrap items-center justify-between gap-3">
-                          <span className="text-xs font-mono text-[var(--text-muted)]">
-                            {dossier.technicalClass}
-                          </span>
-                          <div className="flex items-center gap-2.5">
-                            <span
-                              className={`text-xs font-mono font-semibold ${
-                                dossier.impact === 'Critique'
-                                  ? 'text-[var(--danger)]'
-                                  : dossier.impact === 'Élevé'
-                                    ? 'text-[#8F5A0C] dark:text-[#E8A849]'
-                                    : 'text-[var(--accent)]'
-                              }`}
-                            >
-                              {dossier.impact} · {dossier.severityScore}/100
-                            </span>
-                            <div className="w-20 h-1.5 rounded-full bg-[var(--bg-elevated)] overflow-hidden">
-                              <div
-                                className={`h-full rounded-full ${
-                                  dossier.impact === 'Critique'
-                                    ? 'bg-[var(--danger)]'
-                                    : dossier.impact === 'Élevé'
-                                      ? 'bg-[#8F5A0C] dark:bg-[#E8A849]'
-                                      : 'bg-[var(--accent)]'
-                                }`}
-                                style={{ width: `${dossier.severityScore}%` }}
-                              />
-                            </div>
-                          </div>
-                        </div>
-
-                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                          <div className="p-3 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)]">
-                            <p className="text-[10px] font-mono uppercase text-[var(--text-muted)]">Qui</p>
-                            <p className="text-xs font-semibold text-[var(--text-primary)] mt-0.5 leading-snug">
-                              {dossier.who}
+                      <div className="px-4 pb-5 pt-3 border-t border-[var(--border-subtle)] space-y-4">
+                        {/* Plain everyday explanation: What happened / Impact / Action */}
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                          <div className="p-3.5 rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] space-y-1">
+                            <p className="text-[11px] font-semibold text-[var(--text-primary)]">
+                              Ce qui s’est passé
+                            </p>
+                            <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+                              {plain.whatHappenedFr}
                             </p>
                           </div>
-                          <div className="p-3 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)]">
-                            <p className="text-[10px] font-mono uppercase text-[var(--text-muted)]">Quand</p>
-                            <p className="text-xs font-semibold text-[var(--text-primary)] mt-0.5 leading-snug">
-                              {dossier.when}
+                          <div className="p-3.5 rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] space-y-1">
+                            <p className="text-[11px] font-semibold text-[var(--danger)]">
+                              Ce que vous risquez
+                            </p>
+                            <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+                              {plain.realLifeImpactFr}
                             </p>
                           </div>
-                          <div className="p-3 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)]">
-                            <p className="text-[10px] font-mono uppercase text-[var(--text-muted)]">
-                              Périmètre
+                          <div className="p-3.5 rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] space-y-1">
+                            <p className="text-[11px] font-semibold text-[var(--accent)]">
+                              Quoi faire
                             </p>
-                            <p className="text-xs font-semibold text-[var(--text-primary)] mt-0.5 leading-snug break-all">
-                              {dossier.affectedScope}
-                            </p>
-                          </div>
-                          <div className="p-3 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)]">
-                            <p className="text-[10px] font-mono uppercase text-[var(--text-muted)]">
-                              Vecteur
-                            </p>
-                            <p className="text-xs font-semibold text-[var(--text-primary)] mt-0.5 leading-snug">
-                              {dossier.vector}
+                            <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+                              {plain.whatToDoFr}
                             </p>
                           </div>
                         </div>
 
-                        <div className="space-y-1">
-                          <p className="text-[10px] font-mono uppercase text-[var(--text-muted)]">
-                            Explication &amp; origine
-                          </p>
-                          <p className="text-xs leading-relaxed text-[var(--text-secondary)]">
-                            {dossier.why}
-                          </p>
-                        </div>
-
-                        <div className="space-y-1">
-                          <p className="text-[10px] font-mono uppercase text-[var(--text-muted)]">
-                            Données exposées
-                          </p>
-                          <p className="text-xs font-mono text-[#8F5A0C] dark:text-[#E8A849]">
-                            {dossier.exposedFieldsDetailed.map((i) => i.field).join(' · ')}
-                          </p>
-                        </div>
-
-                        {verdict && (
-                          <div className="p-3 rounded-xl bg-[var(--bg-elevated)] border border-[var(--accent)]/40 text-xs space-y-0.5">
-                            <p className="font-semibold text-[var(--text-primary)]">
-                              Analyse IA : {verdict.threatCategoryLabel} ·{' '}
-                              <span
-                                className={
-                                  verdict.requiresImmediateAction
-                                    ? 'text-[var(--danger)]'
-                                    : 'text-[var(--accent)]'
-                                }
-                              >
-                                {verdict.severityLabel}
-                              </span>
-                            </p>
-                            <p className="text-[11px] font-mono text-[var(--text-muted)]">
-                              Score {verdict.severityNormalized}/100 · Action immédiate{' '}
-                              {Math.round(verdict.immediateActionProb * 100)}% · Confiance{' '}
-                              {Math.round(verdict.severityConfidence * 100)}%
-                            </p>
-                          </div>
-                        )}
-
-                        <div className="pt-2 flex flex-wrap items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
                           {dossier.quickAction && onNavigate && !resolved && (
                             <button
                               type="button"
                               onClick={() =>
                                 onNavigate(dossier.quickAction!.section, dossier.quickAction!.tool)
                               }
-                              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold bg-[var(--accent)] text-[var(--accent-contrast)] cursor-pointer"
+                              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-semibold bg-[var(--accent)] text-[var(--accent-contrast)] cursor-pointer"
                             >
                               <span>{dossier.quickAction.label}</span>
                               <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
                             </button>
                           )}
-                          <button
-                            type="button"
-                            onClick={() => void handleTriageAlert(alert.id)}
-                            disabled={triagingAlertId === alert.id || !canUseAiTriage}
-                            title={
-                              !isCloudConnected
-                                ? 'Connexion Google requise pour l’analyse IA'
-                                : aiRestrictedToOwner
-                                  ? 'Les analyses IA avancées sont réservées au propriétaire de cette instance'
-                                  : !serverCapabilities?.geminiConfigured
-                                    ? 'Clé Gemini non configurée sur le serveur'
-                                    : 'Analyser cette alerte avec Gemini'
-                            }
-                            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-medium border border-[var(--border-strong)] text-[var(--text-secondary)] hover:border-[var(--accent)] cursor-pointer disabled:opacity-50"
-                          >
-                            {triagingAlertId === alert.id ? (
-                              <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
-                            ) : (
-                              <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
-                            )}
-                            <span>
-                              {canUseAiTriage ? 'Analyse IA' : 'Analyse IA (Google + clé requis)'}
-                            </span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => void handleCopyIncidentReport(alert.id)}
-                            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-medium border border-[var(--border-strong)] text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] cursor-pointer"
-                          >
-                            <Copy className="w-3.5 h-3.5" aria-hidden="true" />
-                            <span>Copier le rapport</span>
-                          </button>
+                          {!resolved && (
+                            <button
+                              type="button"
+                              onClick={() => void updateAlertStatus(alert.id, 'resolved')}
+                              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-medium border border-[var(--border-strong)] text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] cursor-pointer"
+                            >
+                              <Check className="w-3.5 h-3.5 text-[var(--accent)]" aria-hidden="true" />
+                              <span>C’est réglé</span>
+                            </button>
+                          )}
                         </div>
+
+                        <details className="rounded-xl border border-[var(--border-subtle)] px-3.5 py-2.5 text-xs">
+                          <summary className="cursor-pointer font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)]">
+                            Afficher les détails techniques
+                          </summary>
+                          <div className="mt-3 space-y-3">
+                            <p className="text-[11px] font-mono text-[var(--text-muted)]">
+                              {dossier.technicalClass} · {dossier.impact} ({dossier.severityScore}/100) ·{' '}
+                              {dossier.vector}
+                            </p>
+                            <p className="text-xs text-[var(--text-secondary)]">{dossier.why}</p>
+                            <p className="text-xs font-mono text-[#8F5A0C] dark:text-[#E8A849]">
+                              Données concernées : {dossier.exposedFieldsDetailed.map((i) => i.field).join(' · ')}
+                            </p>
+
+                            {verdict && (
+                              <div className="p-3 rounded-xl bg-[var(--bg-elevated)] border border-[var(--accent)]/40 text-xs space-y-0.5">
+                                <p className="font-semibold text-[var(--text-primary)]">
+                                  Analyse IA : {verdict.threatCategoryLabel} · {verdict.severityLabel}
+                                </p>
+                                <p className="text-[11px] font-mono text-[var(--text-muted)]">
+                                  Score {verdict.severityNormalized}/100 · Confiance{' '}
+                                  {Math.round(verdict.severityConfidence * 100)}%
+                                </p>
+                              </div>
+                            )}
+
+                            <div className="flex flex-wrap items-center gap-2 pt-1">
+                              <button
+                                type="button"
+                                onClick={() => void handleTriageAlert(alert.id)}
+                                disabled={triagingAlertId === alert.id || !canUseAiTriage}
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium border border-[var(--border-strong)] text-[var(--text-secondary)] hover:border-[var(--accent)] cursor-pointer disabled:opacity-50"
+                              >
+                                {triagingAlertId === alert.id ? (
+                                  <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                                ) : (
+                                  <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+                                )}
+                                <span>Analyser plus en détail</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void handleCopyIncidentReport(alert.id)}
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium border border-[var(--border-strong)] text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] cursor-pointer"
+                              >
+                                <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+                                <span>Copier le rapport</span>
+                              </button>
+                            </div>
+                          </div>
+                        </details>
                       </div>
                     )}
                   </div>

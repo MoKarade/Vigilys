@@ -9,7 +9,6 @@ import {
   Lock,
   Shield,
   Terminal,
-  Wifi,
 } from 'lucide-react';
 import { useSecurity } from '../../context/SecurityContext';
 import { HUMAN_SHIELD_IMAGE } from '../../data/seedData';
@@ -18,7 +17,6 @@ import { computeNextPriorityAction } from '../../utils/crisisPlaybooks';
 import { formatRelativeNextScanFr } from '../../utils/monitoring';
 import { filterRealScoreHistory } from '../../utils/security';
 import { CrisisResponseModal } from '../CrisisResponseModal';
-import { ProactiveIpDnsWidget } from '../ProactiveIpDnsWidget';
 import { SentinelDomainsPanel } from '../SentinelDomainsPanel';
 import { getScoreTextClass, VisualRing } from '../VisualRing';
 
@@ -57,7 +55,6 @@ export function DashboardView({ onNavigate, onOpenTutorial }: DashboardViewProps
     driveBackupDue,
     driveBackupConfig,
     hardwareKeys,
-    managedDevices,
     pinEnabled,
     radioSilence,
     runRealVerificationScan,
@@ -67,19 +64,6 @@ export function DashboardView({ onNavigate, onOpenTutorial }: DashboardViewProps
   const [chartRange, setChartRange] = useState<7 | 14 | 30>(30);
   const [imgFailed, setImgFailed] = useState(false);
   const [crisisOpen, setCrisisOpen] = useState(false);
-  const [ipDnsState, setIpDnsState] = useState<{
-    risk: 'safe' | 'watch' | 'alert' | null;
-    checked: boolean;
-  }>({ risk: null, checked: false });
-
-  const handleIpDnsSync = useCallback(
-    (risk: 'safe' | 'watch' | 'alert' | null, checked: boolean) => {
-      setIpDnsState((prev) =>
-        prev.risk === risk && prev.checked === checked ? prev : { risk, checked }
-      );
-    },
-    []
-  );
 
   const visibleHistory = useMemo(
     () => filterRealScoreHistory(scoreHistory, chartRange),
@@ -110,12 +94,12 @@ export function DashboardView({ onNavigate, onOpenTutorial }: DashboardViewProps
 
   const moodLabel =
     summary.globalScore === null
-      ? 'En attente de données'
+      ? 'Prêt à vérifier'
       : summary.globalScore >= 80
-        ? 'Posture solide'
+        ? 'Tout va bien'
         : summary.globalScore >= 55
-          ? 'Points à vérifier'
-          : 'Action requise';
+          ? 'Quelques points à vérifier'
+          : 'Action recommandée';
 
   const pillars = useMemo(() => {
     const accountsStatus: PillarStatus = radioSilence.active
@@ -126,13 +110,13 @@ export function DashboardView({ onNavigate, onOpenTutorial }: DashboardViewProps
           ? 'good'
           : 'ready';
     const accountsMetric = radioSilence.active
-      ? 'Silence Radio'
+      ? 'Bloqué'
       : summary.weakOrReusedPasswords > 0
-        ? `${summary.weakOrReusedPasswords} à renforcer`
+        ? `${summary.weakOrReusedPasswords} fragile${summary.weakOrReusedPasswords > 1 ? 's' : ''}`
         : services.length > 0
           ? `${services.length} compte${services.length > 1 ? 's' : ''}`
           : summary.googleConnectedCount > 0
-            ? `Google (${summary.googleConnectedCount}/5)`
+            ? 'Google relié'
             : 'À relier';
 
     const vaultProtected = hardwareKeys.length > 0 || pinEnabled || vaultItems.length > 0;
@@ -143,13 +127,11 @@ export function DashboardView({ onNavigate, onOpenTutorial }: DashboardViewProps
           ? 'watch'
           : 'ready';
     const vaultMetric =
-      hardwareKeys.length > 0
-        ? `${hardwareKeys.length} clé${hardwareKeys.length > 1 ? 's' : ''} FIDO2`
-        : vaultItems.length > 0
-          ? `${vaultItems.length} secret${vaultItems.length > 1 ? 's' : ''}`
-          : pinEnabled
-            ? 'PIN actif'
-            : 'À configurer';
+      vaultItems.length > 0
+        ? `${vaultItems.length} élément${vaultItems.length > 1 ? 's' : ''}`
+        : pinEnabled
+          ? 'Verrouillé'
+          : 'À configurer';
 
     const alertsStatus: PillarStatus =
       summary.criticalAlerts > 0
@@ -163,75 +145,42 @@ export function DashboardView({ onNavigate, onOpenTutorial }: DashboardViewProps
       summary.activeAlerts > 0
         ? `${summary.activeAlerts} alerte${summary.activeAlerts > 1 ? 's' : ''}`
         : hasRealData
-          ? 'Aucune fuite'
-          : 'Veille prête';
-
-    const activeDevices = managedDevices.filter((d) => d.status !== 'revoked').length;
-    const networkStatus: PillarStatus = radioSilence.active
-      ? 'alert'
-      : ipDnsState.risk === 'alert'
-        ? 'alert'
-        : ipDnsState.risk === 'watch'
-          ? 'watch'
-          : ipDnsState.checked
-            ? 'good'
-            : 'ready';
-    const networkMetric = radioSilence.active
-      ? 'Flux coupés'
-      : ipDnsState.risk === 'alert'
-        ? 'Fuite détectée'
-        : ipDnsState.risk === 'watch'
-          ? 'IP modifiée'
-          : ipDnsState.checked
-            ? `DNS vérifié · ${activeDevices} app.`
-            : `${activeDevices} appareil${activeDevices > 1 ? 's' : ''}`;
+          ? 'Aucune alerte'
+          : 'À jour';
 
     return [
       {
         id: 'accounts',
-        title: 'Comptes & mots de passe',
+        title: 'Mes comptes',
         metric: accountsMetric,
-        detail: 'Comptes suivis, CSV local et hygiène 2FA',
+        detail: 'Vérifie que vos mots de passe sont solides et pas réutilisés partout.',
         status: accountsStatus,
         icon: KeyRound,
         targetSection: 'connect' as NavSection,
       },
       {
-        id: 'vault',
-        title: 'Coffre & 2FA',
-        metric: vaultMetric,
-        detail: 'Coffre AES-256, TOTP et clés FIDO2',
-        status: vaultStatus,
-        icon: Lock,
-        targetSection: 'tools' as NavSection,
-        targetTool: 'vault' as ToolTab,
-      },
-      {
         id: 'alerts',
-        title: 'Fuites & alertes',
+        title: 'Mes alertes',
         metric: alertsMetric,
-        detail: 'Surveillance Dark Web et alertes actives',
+        detail: 'Vous prévient en français simple si un courriel ou un compte est touché.',
         status: alertsStatus,
         icon: Bell,
         targetSection: 'journal' as NavSection,
       },
       {
-        id: 'network',
-        title: 'Réseau & appareils',
-        metric: networkMetric,
-        detail: 'IP, DNS chiffré, Wi-Fi et sessions',
-        status: networkStatus,
-        icon: Wifi,
+        id: 'vault',
+        title: 'Codes & coffre',
+        metric: vaultMetric,
+        detail: 'Protège vos codes à 6 chiffres et vos notes privées sous code PIN.',
+        status: vaultStatus,
+        icon: Lock,
         targetSection: 'tools' as NavSection,
-        targetTool: 'network' as ToolTab,
+        targetTool: 'vault' as ToolTab,
       },
     ];
   }, [
     hardwareKeys.length,
     hasRealData,
-    ipDnsState.checked,
-    ipDnsState.risk,
-    managedDevices,
     pinEnabled,
     radioSilence.active,
     services.length,
@@ -271,10 +220,10 @@ export function DashboardView({ onNavigate, onOpenTutorial }: DashboardViewProps
               <VisualRing value={null} size={112} strokeWidth={6.5} sublabel="Prêt" />
               <div className="space-y-2">
                 <h1 className="font-display text-3xl sm:text-4xl font-medium tracking-tight text-[var(--text-primary)] text-balance max-w-md">
-                  Protégez vos comptes
+                  Prêt à protéger vos comptes et vos sites
                 </h1>
                 <p className="text-sm text-[var(--text-secondary)] max-w-md">
-                  Vigilys mesure uniquement vos données réelles : comptes ajoutés, exports CSV locaux et vérifications réseau.
+                  Connectez Google en haut à droite ou lancez une vérification : Vigilys surveille tout automatiquement pour vous.
                 </p>
                 <div className="flex flex-wrap items-center justify-center sm:justify-start gap-x-3 gap-y-1 text-xs text-[var(--text-muted)]">
                   <button
@@ -282,7 +231,7 @@ export function DashboardView({ onNavigate, onOpenTutorial }: DashboardViewProps
                     onClick={() => onNavigate('connect')}
                     className="hover:text-[var(--text-primary)] transition-colors cursor-pointer"
                   >
-                    Ajouter sans Google
+                    Ajouter un compte à la main
                   </button>
                   <span aria-hidden="true">·</span>
                   <button
@@ -290,7 +239,7 @@ export function DashboardView({ onNavigate, onOpenTutorial }: DashboardViewProps
                     onClick={() => setCrisisOpen(true)}
                     className="text-[var(--danger)] hover:underline transition-colors cursor-pointer"
                   >
-                    Aide d’urgence
+                    Urgence (vol ou piratage)
                   </button>
                 </div>
               </div>
@@ -308,7 +257,7 @@ export function DashboardView({ onNavigate, onOpenTutorial }: DashboardViewProps
                 ) : (
                   <Shield className="w-4 h-4" aria-hidden="true" />
                 )}
-                <span>{isScanning ? 'Vérification…' : 'Lancer une vérification'}</span>
+                <span>{isScanning ? 'Vérification…' : 'Tout vérifier maintenant'}</span>
               </button>
 
               {onOpenTutorial && (
@@ -319,7 +268,7 @@ export function DashboardView({ onNavigate, onOpenTutorial }: DashboardViewProps
                   className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full text-sm font-medium border border-[var(--border-strong)] text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] transition-colors whitespace-nowrap cursor-pointer"
                 >
                   <BookOpen className="w-4 h-4 text-[var(--accent)]" aria-hidden="true" />
-                  <span>Guide</span>
+                  <span>Comment ça marche ?</span>
                 </button>
               )}
             </div>
@@ -343,7 +292,7 @@ export function DashboardView({ onNavigate, onOpenTutorial }: DashboardViewProps
                     {moodLabel}
                   </h1>
                   <p className="text-xs text-[var(--text-secondary)]">
-                    Score calculé sur vos comptes, alertes et protections actives.
+                    Bilan automatique basé sur vos comptes, vos alertes et vos protections.
                   </p>
                   <div className="flex flex-wrap items-center justify-center sm:justify-start gap-x-3 gap-y-1 text-xs text-[var(--text-muted)]">
                     <button
@@ -351,23 +300,23 @@ export function DashboardView({ onNavigate, onOpenTutorial }: DashboardViewProps
                       onClick={() => setCrisisOpen(true)}
                       className="text-[var(--danger)] hover:underline transition-colors cursor-pointer"
                     >
-                      Aide d’urgence
+                      Urgence (vol ou piratage)
                     </button>
                     <span aria-hidden="true">·</span>
                     <button
                       type="button"
                       onClick={() => onNavigate('control')}
-                      className="hover:text-[var(--accent)] transition-colors cursor-pointer font-mono"
+                      className="hover:text-[var(--accent)] transition-colors cursor-pointer"
                     >
                       {monitoringSettings.autoScanEnabled
-                        ? `Prochain scan ${formatRelativeNextScanFr(monitoringSettings.nextAutoScanAtMs)}`
-                        : 'Vérification manuelle'}
+                        ? `Prochain contrôle ${formatRelativeNextScanFr(monitoringSettings.nextAutoScanAtMs)}`
+                        : 'Contrôle manuel'}
                     </button>
                   </div>
                 </div>
               </div>
 
-              <div className="pt-1">
+              <div className="pt-1 flex flex-wrap items-center justify-center lg:justify-start gap-2.5">
                 <button
                   type="button"
                   onClick={() => void runRealVerificationScan()}
@@ -379,8 +328,18 @@ export function DashboardView({ onNavigate, onOpenTutorial }: DashboardViewProps
                   ) : (
                     <Shield className="w-3.5 h-3.5" aria-hidden="true" />
                   )}
-                  <span>{isScanning ? 'Vérification en cours…' : 'Lancer une vérification'}</span>
+                  <span>{isScanning ? 'Vérification en cours…' : 'Tout vérifier maintenant'}</span>
                 </button>
+                {onOpenTutorial && (
+                  <button
+                    type="button"
+                    onClick={onOpenTutorial}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-medium border border-[var(--border-strong)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                  >
+                    <BookOpen className="w-3.5 h-3.5 text-[var(--accent)]" aria-hidden="true" />
+                    <span>Comment ça marche ?</span>
+                  </button>
+                )}
               </div>
             </div>
 
@@ -496,18 +455,18 @@ export function DashboardView({ onNavigate, onOpenTutorial }: DashboardViewProps
         </button>
       )}
 
-      {/* 2. Four Clickable Pillar Cards */}
-      <section aria-label="Piliers de sécurité" className="py-7 space-y-4">
+      {/* 2. Three Essential Plain-French Cards */}
+      <section aria-label="Vos 3 essentiels" className="py-7 space-y-4">
         <div className="flex items-baseline justify-between gap-3">
           <h2 className="font-display text-lg font-medium text-[var(--text-primary)]">
-            Vos 4 piliers
+            Vos 3 essentiels
           </h2>
           <span className="text-xs text-[var(--text-muted)]">
-            Accès direct aux outils réels
+            Cliquez pour ouvrir l’outil correspondant
           </span>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
           {pillars.map((pillar) => {
             const Icon = pillar.icon;
             return (
@@ -548,17 +507,13 @@ export function DashboardView({ onNavigate, onOpenTutorial }: DashboardViewProps
         </div>
       </section>
 
-      {/* 3. Compact IP / WebRTC / DoH Surveillance Widget */}
-      <ProactiveIpDnsWidget
-        onOpenNetwork={() => onNavigate('tools', 'network')}
-        onStatusSync={handleIpDnsSync}
-      />
-
-      {/* 3b. 24/7 Sentinel Domains Panel */}
-      <SentinelDomainsPanel
-        compact
-        onOpenFull={() => onNavigate('tools', 'network')}
-      />
+      {/* 3. 24/7 Sentinel Domains Panel */}
+      <div className="pt-7">
+        <SentinelDomainsPanel
+          compact
+          onOpenFull={() => onNavigate('tools', 'network')}
+        />
+      </div>
 
       {/* 4. Lazy-Loaded Score History Chart (loads Recharts only when history exists) */}
       {visibleHistory.length > 0 && (

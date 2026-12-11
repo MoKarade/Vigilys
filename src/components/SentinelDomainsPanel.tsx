@@ -21,6 +21,7 @@ import {
   isWebPushSupported,
 } from '../utils/pwaPush';
 import { safeApiFetchJson } from '../utils/safeApi';
+import { explainDomainCheckInPlainFrench } from '../utils/plainFrench';
 import {
   DEFAULT_HUBPERSO_DOMAINS,
   normalizeSentinelDomain,
@@ -77,6 +78,7 @@ export function SentinelDomainsPanel({ compact = false, onOpenFull }: SentinelDo
   const [latest, setLatest] = useState<SentinelSnapshot | null>(null);
   const [newDomainInput, setNewDomainInput] = useState('');
   const [savingDomains, setSavingDomains] = useState(false);
+  const [showTechDetails, setShowTechDetails] = useState(false);
 
   const canAccessSentinel = Boolean(isCloudConnected && serverCapabilities.aiAccessGranted);
 
@@ -220,15 +222,15 @@ export function SentinelDomainsPanel({ compact = false, onOpenFull }: SentinelDo
           <div className="flex items-center gap-2.5">
             <ShieldCheck className="w-4 h-4 text-[var(--accent)]" aria-hidden="true" />
             <h2 className="font-display text-lg font-medium text-[var(--text-primary)]">
-              Sentinelle 24/7 · Sites hubperso.com
+              Vos {DEFAULT_HUBPERSO_DOMAINS.length} sites web surveillés
             </h2>
           </div>
-          <span className="px-2.5 py-0.5 rounded-full text-[11px] font-mono bg-[var(--bg-elevated)] text-[var(--text-muted)]">
-            {DEFAULT_HUBPERSO_DOMAINS.length} domaines
+          <span className="px-2.5 py-0.5 rounded-full text-[11px] bg-[var(--bg-elevated)] text-[var(--text-muted)]">
+            Automatique tous les jours
           </span>
         </div>
         <p className="text-xs text-[var(--text-secondary)]">
-          Surveillance quotidienne automatique TLS, HTTPS, DNSSEC et fuites d’e-mails avec alertes push. Connectez le compte propriétaire pour consulter le rapport en direct.
+          Vigilys vérifie chaque matin si vos sites restent en ligne et sans avertissement pour vos visiteurs. Connectez votre compte Google en haut à droite pour voir le détail en direct.
         </p>
       </section>
     );
@@ -274,18 +276,18 @@ export function SentinelDomainsPanel({ compact = false, onOpenFull }: SentinelDo
           <div className="flex flex-wrap items-center gap-2">
             <ShieldCheck className="w-4 h-4 text-[var(--accent)]" aria-hidden="true" />
             <h2 className="font-display text-lg font-medium text-[var(--text-primary)]">
-              Sentinelle 24/7 · Mes sites ({domainsList.length || monitoredCount})
+              Vos {domainsList.length || monitoredCount} sites web
             </h2>
             {serverCapabilities.sentinelConfigured && (
-              <span className="px-2 py-0.5 rounded-full text-[10px] font-mono bg-[#0F7A57]/12 text-[#0F7A57] dark:bg-[#38C693]/15 dark:text-[#38C693]">
-                Veille auto active
+              <span className="px-2 py-0.5 rounded-full text-[10px] bg-[#0F7A57]/12 text-[#0F7A57] dark:bg-[#38C693]/15 dark:text-[#38C693]">
+                Surveillance auto 24/7
               </span>
             )}
           </div>
           <p className="text-xs text-[var(--text-muted)]">
             {formattedLastRun
-              ? `Dernier contrôle (${latest?.trigger === 'cron' ? 'auto 24/7' : 'manuel'}) : ${formattedLastRun}`
-              : 'Contrôle continu HTTPS, certificat TLS, SPF/DMARC, DNSSEC et fuites.'}
+              ? `Dernière vérification (${latest?.trigger === 'cron' ? 'automatique' : 'manuelle'}) : ${formattedLastRun}`
+              : 'Vérifie chaque jour que vos sites s’ouvrent sans erreur ni message d’alerte.'}
           </p>
         </div>
 
@@ -308,7 +310,9 @@ export function SentinelDomainsPanel({ compact = false, onOpenFull }: SentinelDo
               ) : (
                 <BellOff className="w-3.5 h-3.5" aria-hidden="true" />
               )}
-              <span>{pushActive ? 'Push 24/7 actif' : 'Alertes push 24/7'}</span>
+              <span>
+                {pushActive ? 'Alertes actives sur cet appareil' : 'Activer les alertes sur cet appareil'}
+              </span>
             </button>
           )}
 
@@ -323,7 +327,7 @@ export function SentinelDomainsPanel({ compact = false, onOpenFull }: SentinelDo
             ) : (
               <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
             )}
-            <span>{running ? 'Sonde…' : 'Lancer la sentinelle'}</span>
+            <span>{running ? 'Vérification…' : 'Vérifier mes sites'}</span>
           </button>
 
           {compact && onOpenFull && (
@@ -332,7 +336,7 @@ export function SentinelDomainsPanel({ compact = false, onOpenFull }: SentinelDo
               onClick={onOpenFull}
               className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-medium border border-[var(--border-strong)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
             >
-              <span>Voir tous les sites</span>
+              <span>Voir les {domainsList.length || monitoredCount} sites</span>
               <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
           )}
@@ -340,117 +344,151 @@ export function SentinelDomainsPanel({ compact = false, onOpenFull }: SentinelDo
       </div>
 
       {loading && !latest ? (
-        <div className="py-6 flex items-center gap-2 text-xs font-mono text-[var(--text-muted)]">
+        <div className="py-6 flex items-center gap-2 text-xs text-[var(--text-muted)]">
           <Loader2 className="w-4 h-4 animate-spin text-[var(--accent)]" aria-hidden="true" />
-          <span>Chargement du dernier bilan Sentinelle…</span>
+          <span>Chargement de l’état de vos sites…</span>
         </div>
       ) : latest ? (
         <div className="space-y-4">
           {/* Metrics summary strip */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-1">
             <div className="p-3 rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)]">
-              <p className="text-[11px] text-[var(--text-muted)]">Sites en ligne</p>
-              <p className="text-sm font-mono font-semibold text-[var(--text-primary)] mt-0.5">
-                {okCount}/{domainsList.length} HTTPS
+              <p className="text-[11px] text-[var(--text-muted)]">Sites accessibles</p>
+              <p className="text-sm font-semibold text-[var(--text-primary)] mt-0.5">
+                {okCount} sur {domainsList.length}
               </p>
             </div>
             <div className="p-3 rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)]">
-              <p className="text-[11px] text-[var(--text-muted)]">Certificat TLS min</p>
+              <p className="text-[11px] text-[var(--text-muted)]">Cadenas de sécurité</p>
               <p
-                className={`text-sm font-mono font-semibold mt-0.5 ${
+                className={`text-sm font-semibold mt-0.5 ${
                   minTlsDays !== null && minTlsDays < 14
                     ? 'text-[var(--danger)]'
                     : 'text-[var(--text-primary)]'
                 }`}
               >
-                {minTlsDays !== null ? `${minTlsDays} jours` : '—'}
+                {minTlsDays !== null ? `Valide ${minTlsDays} jours` : '—'}
               </p>
             </div>
             <div className="p-3 rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)]">
-              <p className="text-[11px] text-[var(--text-muted)]">Note minimale</p>
-              <p className="text-sm font-mono font-semibold text-[var(--text-primary)] mt-0.5">
-                {lowestGrade || '—'}
+              <p className="text-[11px] text-[var(--text-muted)]">État général</p>
+              <p className="text-sm font-semibold text-[var(--text-primary)] mt-0.5">
+                {lowestGrade && (lowestGrade === 'D' || lowestGrade === 'F')
+                  ? 'À renforcer'
+                  : okCount === domainsList.length
+                    ? 'Bon'
+                    : 'À vérifier'}
               </p>
             </div>
             <div className="p-3 rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)]">
-              <p className="text-[11px] text-[var(--text-muted)]">Nouvelles alertes</p>
+              <p className="text-[11px] text-[var(--text-muted)]">Problèmes trouvés</p>
               <p
-                className={`text-sm font-mono font-semibold mt-0.5 ${
+                className={`text-sm font-semibold mt-0.5 ${
                   latest.newAlertsCount > 0 ? 'text-[var(--danger)]' : 'text-[var(--accent)]'
                 }`}
               >
-                {latest.newAlertsCount}
+                {latest.newAlertsCount === 0 ? 'Aucun' : latest.newAlertsCount}
               </p>
             </div>
           </div>
+
+          {!compact && (
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={() => setShowTechDetails((v) => !v)}
+                className="text-[11px] text-[var(--text-muted)] hover:text-[var(--text-primary)] underline cursor-pointer"
+              >
+                {showTechDetails ? 'Masquer les détails techniques' : 'Afficher les détails techniques'}
+              </button>
+            </div>
+          )}
 
           {/* Domain rows */}
           <div
             className={
               compact
                 ? 'divide-y divide-[var(--border-subtle)]'
-                : 'max-h-[380px] overflow-y-auto divide-y divide-[var(--border-subtle)] pr-1'
+                : 'max-h-[420px] overflow-y-auto divide-y divide-[var(--border-subtle)] pr-1'
             }
           >
-            {visibleDomains.map((d) => (
-              <div
-                key={d.hostname}
-                className="py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs"
-              >
-                <div className="flex items-center gap-2.5 min-w-0">
-                  {d.httpsOk ? (
-                    <CheckCircle2 className="w-4 h-4 text-[var(--accent)] shrink-0" aria-hidden="true" />
-                  ) : (
-                    <ShieldAlert className="w-4 h-4 text-[var(--danger)] shrink-0" aria-hidden="true" />
-                  )}
-                  <div className="min-w-0">
-                    <p className="font-mono font-medium text-[var(--text-primary)] truncate">
-                      {d.hostname}
-                    </p>
-                    <p className="text-[11px] font-mono text-[var(--text-muted)]">
-                      HTTP {d.httpStatus || '—'} · TLS{' '}
-                      {d.tlsDaysRemaining !== null ? `${d.tlsDaysRemaining}j` : '—'}
-                      {d.error ? ` · ${d.error}` : ''}
-                    </p>
+            {visibleDomains.map((d) => {
+              const plain = explainDomainCheckInPlainFrench(d);
+              return (
+                <div
+                  key={d.hostname}
+                  className="py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs"
+                >
+                  <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                    {plain.tone === 'good' ? (
+                      <CheckCircle2 className="w-4 h-4 text-[var(--accent)] shrink-0 mt-0.5" aria-hidden="true" />
+                    ) : (
+                      <ShieldAlert className="w-4 h-4 text-[var(--danger)] shrink-0 mt-0.5" aria-hidden="true" />
+                    )}
+                    <div className="min-w-0">
+                      <p className="font-mono font-medium text-[var(--text-primary)] truncate">
+                        {d.hostname}
+                      </p>
+                      <p className="text-[11px] text-[var(--text-muted)]">
+                        {plain.summaryFr}
+                      </p>
+                      {plain.tone !== 'good' && (
+                        <p className="text-[11px] text-[var(--danger)] mt-0.5">
+                          Impact : {plain.impactFr}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                    <span
+                      className={`px-2.5 py-0.5 rounded-full font-medium ${gradeBadgeClass(
+                        d.grade,
+                        d.httpsOk
+                      )}`}
+                    >
+                      {plain.statusLabelFr}
+                    </span>
+                    {!compact && showTechDetails && (
+                      <>
+                        <span className="px-2 py-0.5 rounded-full font-mono text-[10px] bg-[var(--bg-elevated)] text-[var(--text-secondary)]">
+                          Note {d.grade} · HTTP {d.httpStatus || '—'}
+                        </span>
+                        {d.dnssecValid && (
+                          <span className="px-2 py-0.5 rounded-full font-mono text-[10px] bg-[var(--bg-elevated)] text-[var(--text-secondary)]">
+                            DNSSEC
+                          </span>
+                        )}
+                        {d.hasCaa && (
+                          <span className="px-2 py-0.5 rounded-full font-mono text-[10px] bg-[var(--bg-elevated)] text-[var(--text-secondary)]">
+                            CAA
+                          </span>
+                        )}
+                        {d.hasDmarc && (
+                          <span className="px-2 py-0.5 rounded-full font-mono text-[10px] bg-[var(--bg-elevated)] text-[var(--text-secondary)]">
+                            DMARC
+                          </span>
+                        )}
+                      </>
+                    )}
+                    {!compact && config && config.monitoredDomains.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void handleUpdateDomains(
+                            config.monitoredDomains.filter((item) => item !== d.hostname)
+                          )
+                        }
+                        aria-label={`Retirer ${d.hostname}`}
+                        className="p-1 text-[var(--text-muted)] hover:text-[var(--danger)] cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                      </button>
+                    )}
                   </div>
                 </div>
-
-                <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10px]">
-                  <span className={`px-2 py-0.5 rounded-full font-semibold ${gradeBadgeClass(d.grade, d.httpsOk)}`}>
-                    {d.grade}
-                  </span>
-                  {d.dnssecValid && (
-                    <span className="px-2 py-0.5 rounded-full bg-[var(--bg-elevated)] text-[var(--text-secondary)]">
-                      DNSSEC
-                    </span>
-                  )}
-                  {d.hasCaa && (
-                    <span className="px-2 py-0.5 rounded-full bg-[var(--bg-elevated)] text-[var(--text-secondary)]">
-                      CAA
-                    </span>
-                  )}
-                  {d.hasDmarc && (
-                    <span className="px-2 py-0.5 rounded-full bg-[var(--bg-elevated)] text-[var(--text-secondary)]">
-                      DMARC
-                    </span>
-                  )}
-                  {!compact && config && config.monitoredDomains.length > 1 && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        void handleUpdateDomains(
-                          config.monitoredDomains.filter((item) => item !== d.hostname)
-                        )
-                      }
-                      aria-label={`Retirer ${d.hostname}`}
-                      className="p-1 text-[var(--text-muted)] hover:text-[var(--danger)] cursor-pointer"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                    </button>
-                  )}
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       ) : (

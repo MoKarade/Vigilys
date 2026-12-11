@@ -29,7 +29,7 @@ import { WifiIotTool } from './WifiIotTool';
 type NetworkSubSection = 'leak' | 'sites' | 'vpn' | 'dns' | 'wifi';
 
 export function NetworkAuditTool() {
-  const [sub, setSub] = useState<NetworkSubSection>('leak');
+  const [sub, setSub] = useState<NetworkSubSection>('sites');
   const mountedRef = useRef(true);
 
   useEffect(() => {
@@ -164,11 +164,11 @@ export function NetworkAuditTool() {
       >
         {(
           [
-            { id: 'leak', label: 'IP, WebRTC & DoH', shortLabel: 'IP & WebRTC', icon: Radar },
-            { id: 'sites', label: 'Mes sites (24/7)', shortLabel: 'Mes sites', icon: ShieldCheck },
-            { id: 'vpn', label: 'VPN Maison', shortLabel: 'VPN', icon: Lock },
-            { id: 'dns', label: 'Sécurité domaine', shortLabel: 'Domaine', icon: Globe },
-            { id: 'wifi', label: 'Hygiène Wi-Fi & IoT', shortLabel: 'Wi-Fi', icon: Wifi },
+            { id: 'sites', label: 'Mes 17 sites', shortLabel: 'Mes sites', icon: ShieldCheck },
+            { id: 'leak', label: 'Ma connexion internet', shortLabel: 'Connexion', icon: Radar },
+            { id: 'vpn', label: 'VPN maison', shortLabel: 'VPN', icon: Lock },
+            { id: 'dns', label: 'Vérifier un domaine', shortLabel: 'Domaine', icon: Globe },
+            { id: 'wifi', label: 'Mon Wi-Fi', shortLabel: 'Wi-Fi', icon: Wifi },
           ] as const
         ).map((item) => {
           const Icon = item.icon;

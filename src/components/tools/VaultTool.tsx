@@ -57,9 +57,9 @@ const VAULT_SUB_TABS: Array<{
   label: string;
   icon: React.ComponentType<{ className?: string }>;
 }> = [
-  { id: 'vault', label: 'Coffre AES-256', icon: Lock },
-  { id: 'twofactor', label: '2FA & Clés FIDO2', icon: Smartphone },
-  { id: 'backup', label: 'Sauvegarde & Secours', icon: HardDrive },
+  { id: 'vault', label: 'Mes notes privées', icon: Lock },
+  { id: 'twofactor', label: 'Codes de connexion', icon: Smartphone },
+  { id: 'backup', label: 'Sauvegarde de secours', icon: HardDrive },
 ];
 
 export function VaultTool() {

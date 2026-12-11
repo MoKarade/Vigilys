@@ -2,15 +2,14 @@ import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
-  BookOpen,
   Compass,
   Download,
   Leaf,
+  Link2,
   Lock,
   LogOut,
   Moon,
   Search,
-  Shield,
   Sliders,
   Sun,
   WifiOff,
@@ -28,20 +27,53 @@ interface BeforeInstallPromptEvent extends Event {
 }
 
 interface NavItem {
-  id: NavSection;
+  id: string;
   label: string;
-  matches: NavSection[];
+  mobileLabel?: string;
+  section: NavSection;
+  tool?: ToolTab;
   icon: React.ComponentType<{ className?: string }>;
+  isActive: (section: NavSection, tool?: ToolTab) => boolean;
 }
 
 const NAV_ITEMS: NavItem[] = [
-  { id: 'overview', label: 'Accueil', matches: ['overview'], icon: Compass },
-  { id: 'connect', label: 'Comptes', matches: ['connect', 'control', 'journal'], icon: Shield },
-  { id: 'tools', label: 'Outils', matches: ['tools'], icon: Sliders },
+  {
+    id: 'overview',
+    label: 'Accueil',
+    section: 'overview',
+    icon: Compass,
+    isActive: (s) => s === 'overview',
+  },
+  {
+    id: 'alerts',
+    label: 'Alertes',
+    section: 'journal',
+    icon: AlertTriangle,
+    isActive: (s) => s === 'journal',
+  },
+  {
+    id: 'verify',
+    label: 'Vérifier un lien',
+    mobileLabel: 'Vérifier',
+    section: 'tools',
+    tool: 'phishing',
+    icon: Link2,
+    isActive: (s, t) => s === 'tools' && t === 'phishing',
+  },
+  {
+    id: 'tools',
+    label: 'Outils',
+    section: 'tools',
+    tool: 'vault',
+    icon: Sliders,
+    isActive: (s, t) =>
+      s === 'connect' || s === 'control' || (s === 'tools' && t !== 'phishing'),
+  },
 ];
 
 interface LayoutProps {
   activeSection: NavSection;
+  activeTool?: ToolTab;
   onNavigate: (section: NavSection, tool?: ToolTab) => void;
   onOpenTutorial?: () => void;
   children: React.ReactNode;
@@ -49,8 +81,8 @@ interface LayoutProps {
 
 export function Layout({
   activeSection,
+  activeTool,
   onNavigate,
-  onOpenTutorial,
   children,
 }: LayoutProps) {
   const {
@@ -137,8 +169,8 @@ export function Layout({
             className="hidden md:flex items-center gap-3 h-full"
           >
             {NAV_ITEMS.map((item, idx) => {
-              const isActive = item.matches.includes(activeSection);
-              const hasAlerts = item.id === 'connect' && summary.activeAlerts > 0;
+              const isActive = item.isActive(activeSection, activeTool);
+              const hasAlerts = item.id === 'alerts' && summary.activeAlerts > 0;
               return (
                 <React.Fragment key={item.id}>
                   {idx > 0 && (
@@ -149,7 +181,7 @@ export function Layout({
                   )}
                   <button
                     type="button"
-                    onClick={() => onNavigate(item.id)}
+                    onClick={() => onNavigate(item.section, item.tool)}
                     aria-current={isActive ? 'page' : undefined}
                     className={`relative h-full px-1 inline-flex items-center gap-1.5 text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] rounded ${
                       isActive
@@ -212,20 +244,6 @@ export function Layout({
             >
               <Search className="w-4 h-4" aria-hidden="true" />
             </button>
-
-            {onOpenTutorial && (
-              <button
-                type="button"
-                data-testid="open-app-tutorial-btn"
-                onClick={onOpenTutorial}
-                aria-label="Ouvrir le guide simple de l'application"
-                title="Guide pas-à-pas"
-                className="h-9 px-2.5 sm:px-3 rounded-full inline-flex items-center gap-1.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] transition-colors cursor-pointer whitespace-nowrap shrink-0"
-              >
-                <BookOpen className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" aria-hidden="true" />
-                <span className="hidden sm:inline">Guide</span>
-              </button>
-            )}
 
             <button
               type="button"
@@ -335,13 +353,13 @@ export function Layout({
       >
         {NAV_ITEMS.map((item) => {
           const Icon = item.icon;
-          const isActive = item.matches.includes(activeSection);
-          const hasAlerts = item.id === 'connect' && summary.activeAlerts > 0;
+          const isActive = item.isActive(activeSection, activeTool);
+          const hasAlerts = item.id === 'alerts' && summary.activeAlerts > 0;
           return (
             <button
               key={item.id}
               type="button"
-              onClick={() => onNavigate(item.id)}
+              onClick={() => onNavigate(item.section, item.tool)}
               aria-current={isActive ? 'page' : undefined}
               className={`relative flex flex-col items-center justify-center gap-0.5 min-w-[72px] h-11 rounded-xl text-[11px] font-medium transition-colors cursor-pointer ${
                 isActive ? 'text-[var(--accent)]' : 'text-[var(--text-muted)]'
@@ -358,7 +376,7 @@ export function Layout({
                   </span>
                 )}
               </span>
-              <span>{item.label}</span>
+              <span>{item.mobileLabel || item.label}</span>
             </button>
           );
         })}

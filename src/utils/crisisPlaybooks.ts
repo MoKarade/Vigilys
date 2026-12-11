@@ -54,8 +54,8 @@ export const CRISIS_PLAYBOOKS: CrisisPlaybook[] = [
       {
         id: 'stolen_silence',
         windowLabel: '0–1 min',
-        title: 'Activer le Mode Silence Radio Vigilys',
-        guidance: 'Ferme votre session locale Google/Firebase et purge les secrets en mémoire sur cet appareil.',
+        title: 'Couper vos sessions sur cet appareil',
+        guidance: 'Ferme votre session Google ici pour empêcher toute ouverture sur un téléphone ou PC perdu.',
         actionLabel: 'Activer Silence Radio',
         actionKind: 'radio_silence',
       },
@@ -80,7 +80,7 @@ export const CRISIS_PLAYBOOKS: CrisisPlaybook[] = [
         id: 'stolen_passwords',
         windowLabel: '5–10 min',
         title: 'Changer le mot de passe principal (Google / Banque)',
-        guidance: 'Générez un nouveau mot de passe prouvé 0 fuite pour invalider les sessions résiduelles.',
+        guidance: 'Créez un nouveau mot de passe solide et unique pour couper l’accès aux anciens appareils.',
         actionLabel: 'Générer mot de passe',
         actionKind: 'open_keys',
       },
@@ -97,8 +97,8 @@ export const CRISIS_PLAYBOOKS: CrisisPlaybook[] = [
       {
         id: 'phish_inspect',
         windowLabel: '0–2 min',
-        title: 'Analyser l’URL ou le SMS suspect',
-        guidance: 'Vérifiez immédiatement s’il s’agit d’un domaine piégé ou d’une usurpation homographe.',
+        title: 'Vérifier le lien ou le SMS reçu',
+        guidance: 'Collez le lien ou le message dans Vigilys pour savoir tout de suite si c’est une arnaque.',
         actionLabel: 'Inspecter le lien',
         actionKind: 'open_phishing',
       },
@@ -106,7 +106,7 @@ export const CRISIS_PLAYBOOKS: CrisisPlaybook[] = [
         id: 'phish_rotate',
         windowLabel: '2–5 min',
         title: 'Remplacer immédiatement le mot de passe saisi',
-        guidance: 'Générez une nouvelle clé unique (20+ caractères) et activez la 2FA sur le compte ciblé.',
+        guidance: 'Créez un nouveau mot de passe unique et activez la vérification par code sur le compte touché.',
         actionLabel: 'Régénérer un mot de passe',
         actionKind: 'open_keys',
       },
@@ -139,25 +139,25 @@ export const CRISIS_PLAYBOOKS: CrisisPlaybook[] = [
       {
         id: 'takeover_silence',
         windowLabel: '0–1 min',
-        title: 'Isoler votre session locale en urgence',
-        guidance: 'Déclenchez le Mode Silence Radio pour fermer la session locale et purger la mémoire.',
+        title: 'Couper vos accès ouverts sur cet appareil',
+        guidance: 'Ferme tout de suite votre connexion Google sur cet appareil pour vous mettre à l’abri.',
         actionLabel: 'Activer Silence Radio',
         actionKind: 'radio_silence',
       },
       {
         id: 'takeover_control',
         windowLabel: '1–4 min',
-        title: 'Suivi manuel des apps tierces & preuve Gmail',
-        guidance: 'Coupez les autorisations suspectes sur les portails officiels et vérifiez vos reçus Gmail.',
-        actionLabel: 'Suivi & Preuves Gmail',
+        title: 'Vérifier vos comptes autorisés et courriels',
+        guidance: 'Regardez la liste de vos applications reliées à Google et retirez celles que vous ne reconnaissez pas.',
+        actionLabel: 'Vérifier mes accès',
         actionKind: 'open_control',
       },
       {
         id: 'takeover_rotate',
         windowLabel: '4–7 min',
-        title: 'Créer une nouvelle clé unique + activer 2FA / FIDO2',
-        guidance: 'Remplacez le mot de passe compromis par une clé aléatoire prouvée sans fuite.',
-        actionLabel: 'Ouvrir Clés CSPRNG',
+        title: 'Créer un nouveau mot de passe solide + code de sécurité',
+        guidance: 'Remplacez le mot de passe risqué par un nouveau mot de passe unique jamais piraté.',
+        actionLabel: 'Changer mon mot de passe',
         actionKind: 'open_keys',
       },
       {
@@ -269,9 +269,9 @@ export function computeNextPriorityAction(input: {
     return {
       id: 'radio_silence_active',
       urgency: 'critical',
-      kicker: 'Confinement actif',
-      title: 'Mode Silence Radio enclenché',
-      detail: 'Vos connexions externes sont coupées. Vérifiez vos accès avant de rétablir la synchronisation.',
+      kicker: 'Mode urgence actif',
+      title: 'Vos connexions externes sont coupées',
+      detail: 'Vérifiez vos appareils autorisés avant de réactiver la synchronisation automatique.',
       ctaLabel: 'Vérifier mes accès',
       targetSection: 'control',
     };
@@ -281,10 +281,10 @@ export function computeNextPriorityAction(input: {
     return {
       id: 'critical_alerts',
       urgency: 'critical',
-      kicker: 'Action prioritaire',
-      title: `${input.summary.criticalAlerts} alerte${input.summary.criticalAlerts > 1 ? 's' : ''} critique${input.summary.criticalAlerts > 1 ? 's' : ''} à traiter`,
-      detail: 'Consultez la chronologie Dark Web et appliquez le correctif guidé pour refermer l’exposition.',
-      ctaLabel: 'Traiter maintenant',
+      kicker: 'À faire maintenant',
+      title: `${input.summary.criticalAlerts} alerte${input.summary.criticalAlerts > 1 ? 's' : ''} importante${input.summary.criticalAlerts > 1 ? 's' : ''} à vérifier`,
+      detail: 'Un de vos comptes ou sites demande votre attention pour éviter tout accès non voulu.',
+      ctaLabel: 'Voir ce qui se passe',
       targetSection: 'journal',
     };
   }
@@ -293,10 +293,10 @@ export function computeNextPriorityAction(input: {
     return {
       id: 'weak_passwords',
       urgency: 'critical',
-      kicker: 'Priorité n°1 · Mots de passe',
-      title: `${input.summary.weakOrReusedPasswords} mot${input.summary.weakOrReusedPasswords > 1 ? 's' : ''} de passe faible${input.summary.weakOrReusedPasswords > 1 ? 's' : ''} ou réutilisé${input.summary.weakOrReusedPasswords > 1 ? 's' : ''}`,
-      detail: 'Générez de nouveaux mots de passe localement puis mettez-les à jour sur chaque compte concerné.',
-      ctaLabel: 'Renforcer mes clés',
+      kicker: 'À améliorer en priorité',
+      title: `${input.summary.weakOrReusedPasswords} mot${input.summary.weakOrReusedPasswords > 1 ? 's' : ''} de passe trop fragile${input.summary.weakOrReusedPasswords > 1 ? 's' : ''}`,
+      detail: 'Si un seul site se fait pirater et que vous utilisez le même mot de passe ailleurs, tous vos autres comptes sont exposés.',
+      ctaLabel: 'Voir les comptes touchés',
       targetSection: 'connect',
     };
   }
@@ -305,10 +305,10 @@ export function computeNextPriorityAction(input: {
     return {
       id: 'exposed_brokers',
       urgency: 'recommended',
-      kicker: 'Effacement RGPD',
-      title: `${input.summary.exposedBrokers} courtier${input.summary.exposedBrokers > 1 ? 's' : ''} détiennent encore vos données`,
-      detail: 'Lancez l’envoi automatique de vos demandes légales d’effacement (Art. 17) depuis Gmail.',
-      ctaLabel: 'Effacer mes données',
+      kicker: 'Vie privée',
+      title: `${input.summary.exposedBrokers} site${input.summary.exposedBrokers > 1 ? 's' : ''} revend${input.summary.exposedBrokers > 1 ? 'ent' : ''} encore vos coordonnées`,
+      detail: 'Moins vos coordonnées circulent, moins vous recevez de pourriels et de faux messages ciblés.',
+      ctaLabel: 'Demander la suppression',
       targetSection: 'tools',
       targetTool: 'privacy',
     };
@@ -318,10 +318,10 @@ export function computeNextPriorityAction(input: {
     return {
       id: 'connect_first_source',
       urgency: 'recommended',
-      kicker: 'Première étape · 30 secondes',
-      title: 'Connectez votre première source ou importez vos mots de passe',
-      detail: 'Vigilys calcule votre posture uniquement à partir de vos vraies données, jamais d’estimations.',
-      ctaLabel: 'Connecter mes sources',
+      kicker: 'Pour commencer',
+      title: 'Reliez votre compte Google ou ajoutez un compte',
+      detail: 'En connectant vos comptes, Vigilys surveille automatiquement les fuites et les alertes pour vous.',
+      ctaLabel: 'Ajouter un compte',
       targetSection: 'connect',
     };
   }
@@ -330,10 +330,10 @@ export function computeNextPriorityAction(input: {
     return {
       id: 'setup_hardware_pin',
       urgency: 'recommended',
-      kicker: 'Verrouillage anti-vol',
-      title: 'Protégez Vigilys par Code PIN + Clé physique FIDO2',
-      detail: 'Empêche toute ouverture de votre coffre même si votre ordinateur reste déverrouillé.',
-      ctaLabel: 'Activer dans le Coffre',
+      kicker: 'Protection du coffre',
+      title: 'Ajoutez un code PIN pour verrouiller Vigilys',
+      detail: 'Empêche quelqu’un d’ouvrir votre coffre si votre téléphone ou ordinateur reste sans surveillance.',
+      ctaLabel: 'Choisir un code PIN',
       targetSection: 'tools',
       targetTool: 'vault',
     };
@@ -343,12 +343,12 @@ export function computeNextPriorityAction(input: {
     return {
       id: 'setup_drive_backup',
       urgency: 'recommended',
-      kicker: 'Résilience hors-ligne',
+      kicker: 'Sauvegarde de secours',
       title: input.driveBackupDue
-        ? 'Sauvegarde chiffrée Google Drive prête à lancer'
-        : 'Planifiez votre sauvegarde chiffrée + Kit de secours 2-sur-3',
-      detail: 'Garantit la récupération complète de vos accès même en cas de perte ou casse de votre appareil.',
-      ctaLabel: 'Configurer la résilience',
+        ? 'Votre sauvegarde chiffrée Google Drive est prête'
+        : 'Activez votre sauvegarde de secours chiffrée',
+      detail: 'Vous permet de retrouver tous vos codes et notes même si vous perdez ou cassez cet appareil.',
+      ctaLabel: 'Configurer la sauvegarde',
       targetSection: 'tools',
       targetTool: 'vault',
     };
@@ -357,10 +357,10 @@ export function computeNextPriorityAction(input: {
   return {
     id: 'posture_ready',
     urgency: 'calm',
-    kicker: 'Posture solide',
-    title: 'Votre espace est prêt face aux imprévus',
-    detail: 'Toutes vos protections principales sont actives. Gardez le Plan d’Urgence à portée de clic en cas d’incident.',
-    ctaLabel: 'Voir le Plan d’Urgence',
+    kicker: 'Tout va bien',
+    title: 'Vos principales protections sont en place',
+    detail: 'Vigilys continue de surveiller vos sites et alertes. Le guide d’urgence reste disponible ici en cas de souci.',
+    ctaLabel: 'Voir le guide d’urgence',
     targetSection: 'overview',
     openCrisisModal: true,
   };
