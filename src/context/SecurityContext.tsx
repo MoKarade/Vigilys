@@ -141,6 +141,8 @@ function SecurityFacadeProvider({ children }: { children: React.ReactNode }) {
       // AuthWorkspaceContext
       user: workspace.user,
       authReady: workspace.authReady,
+      isSigningIn: workspace.isSigningIn,
+      authError: workspace.authError,
       syncingCloud: workspace.syncingCloud,
       isCloudConnected: workspace.isCloudConnected,
       profile: workspace.profile,

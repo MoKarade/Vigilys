@@ -39,7 +39,7 @@ import {
   isFirebaseConfigured,
   OperationType,
   requestGoogleWorkspaceAccess as requestGoogleWorkspaceAccessPopup,
-  signInWithGoogleAllInOne,
+  signInWithGoogleBasic,
 } from '../firebase';
 import type {
   BrokerRequest,
@@ -141,6 +141,21 @@ interface LocalWorkspaceState {
   scoreHistory: ScoreSnapshot[];
 }
 
+function getExpectedOwnerUid(): string {
+  const metaEnv =
+    typeof import.meta !== 'undefined' &&
+    (import.meta as unknown as { env?: Record<string, unknown> }).env
+      ? (import.meta as unknown as { env: Record<string, unknown> }).env
+      : undefined;
+  const raw =
+    typeof metaEnv?.VITE_OWNER_UID === 'string'
+      ? metaEnv.VITE_OWNER_UID
+      : typeof process !== 'undefined' && process.env
+        ? process.env.VITE_OWNER_UID
+        : '';
+  return typeof raw === 'string' ? raw.trim() : '';
+}
+
 function sanitizeDocId(candidate: unknown, prefix: string): string {
   if (typeof candidate === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(candidate)) {
     return candidate;
@@ -228,6 +243,8 @@ export interface EncryptedTotpSyncBundle {
 export interface AuthWorkspaceContextValue {
   user: User | null;
   authReady: boolean;
+  isSigningIn: boolean;
+  authError: string | null;
   syncingCloud: boolean;
   isCloudConnected: boolean;
   profile: UserSecurityProfile;
@@ -371,6 +388,8 @@ export function AuthWorkspaceProvider({ children }: { children: React.ReactNode 
   const initialLocal = useMemo(() => loadLocalWorkspace(), []);
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(!isFirebaseConfigured);
+  const [isSigningIn, setIsSigningIn] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
   const [syncingCloud, setSyncingCloud] = useState(false);
 
   const [profile, setProfile] = useState<UserSecurityProfile>(() => ({
@@ -520,7 +539,26 @@ export function AuthWorkspaceProvider({ children }: { children: React.ReactNode 
       setAuthReady(true);
       return;
     }
-    const unsub = onAuthStateChanged(auth, (firebaseUser) => {
+    const firebaseAuth = auth;
+    const unsub = onAuthStateChanged(firebaseAuth, async (firebaseUser) => {
+      if (firebaseUser) {
+        const expectedUid = getExpectedOwnerUid();
+        if (!firebaseUser.emailVerified) {
+          setAuthError('Adresse e-mail Google non vérifiée. Accès refusé.');
+          setUser(null);
+          setAuthReady(true);
+          await signOut(firebaseAuth).catch(() => {});
+          return;
+        }
+        if (expectedUid && firebaseUser.uid !== expectedUid) {
+          setAuthError('Compte Google non autorisé pour cette enclave privée.');
+          setUser(null);
+          setAuthReady(true);
+          await signOut(firebaseAuth).catch(() => {});
+          return;
+        }
+        setAuthError(null);
+      }
       setUser(firebaseUser);
       setAuthReady(true);
       void refreshServerCapabilities();
@@ -1205,11 +1243,13 @@ export function AuthWorkspaceProvider({ children }: { children: React.ReactNode 
     [isCloudConnected, pushToast, runGmailAutoDiscovery, setAlerts, user]
   );
 
-  // Unified 1-click Google sign-in: Firebase Auth + Workspace + IA + Cloud Sync
+  // Default Google sign-in: basic identity ONLY (profile + email), zero Workspace scopes
   const signInWithGoogle = useCallback(async () => {
     if (radioSilence.active) {
+      const msg = 'Silence Radio actif · quittez le mode avant de vous connecter';
+      setAuthError(msg);
       pushToast({
-        title: 'Silence Radio actif · quittez le mode avant de vous connecter',
+        title: msg,
         severity: 'warning',
       });
       return;
@@ -1221,8 +1261,27 @@ export function AuthWorkspaceProvider({ children }: { children: React.ReactNode 
       });
       return;
     }
+    setIsSigningIn(true);
+    setAuthError(null);
     try {
-      const { user: signedUser, accessToken } = await signInWithGoogleAllInOne();
+      const res = await signInWithGoogleBasic();
+      if (!res) return;
+      const signedUser = res.user;
+      const expectedUid = getExpectedOwnerUid();
+      if (!signedUser.emailVerified) {
+        if (auth) await signOut(auth).catch(() => {});
+        const msg = 'Adresse e-mail Google non vérifiée. Accès refusé.';
+        setAuthError(msg);
+        pushToast({ title: msg, severity: 'warning' });
+        return;
+      }
+      if (expectedUid && signedUser.uid !== expectedUid) {
+        if (auth) await signOut(auth).catch(() => {});
+        const msg = 'Compte Google non autorisé pour cette enclave privée.';
+        setAuthError(msg);
+        pushToast({ title: msg, severity: 'warning' });
+        return;
+      }
       const cleanEmail = sanitizePlainText(signedUser.email || '', 160).toLowerCase();
       setRevokedGoogleScopes([]);
       setProfile((prev) => ({
@@ -1234,41 +1293,90 @@ export function AuthWorkspaceProvider({ children }: { children: React.ReactNode 
           : prev.monitoredIdentifiers,
       }));
       await refreshServerCapabilities();
-      if (accessToken) {
-        await runGoogleWorkspaceAudit(accessToken, cleanEmail || profile.email);
-      } else {
-        pushToast({ title: 'Compte Google connecté', severity: 'success' });
-      }
+      pushToast({ title: 'Compte Google connecté', severity: 'success' });
     } catch (err) {
       const code =
         err && typeof err === 'object' && 'code' in err
           ? String((err as { code?: unknown }).code || '')
           : '';
+      let msg = 'Impossible d’ouvrir la connexion Google.';
+      let severity: 'warning' | 'info' = 'warning';
       if (code === 'auth/operation-not-allowed') {
-        pushToast({
-          title: 'Activez la connexion Google dans Firebase Console (Authentication > Sign-in method).',
-          severity: 'warning',
-        });
+        msg = 'Activez la connexion Google dans Firebase Console (Authentication > Sign-in method).';
       } else if (code === 'auth/unauthorized-domain') {
-        pushToast({
-          title: 'Domaine non autorisé dans Firebase Auth.',
-          severity: 'warning',
-        });
+        msg = 'Domaine non autorisé dans Firebase Auth.';
       } else if (code === 'auth/popup-blocked') {
-        pushToast({
-          title: 'Fenêtre de connexion bloquée par le navigateur : autorisez les pop-ups.',
-          severity: 'warning',
-        });
+        msg = 'Fenêtre de connexion bloquée par le navigateur : autorisez les pop-ups.';
       } else if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
-        pushToast({ title: 'Connexion annulée.', severity: 'info' });
+        msg = 'Connexion annulée.';
+        severity = 'info';
+      } else if (code) {
+        msg = `Erreur de connexion Google (${code}).`;
+      }
+      setAuthError(msg);
+      pushToast({ title: msg, severity });
+    } finally {
+      setIsSigningIn(false);
+    }
+  }, [
+    pushToast,
+    radioSilence.active,
+    refreshServerCapabilities,
+    setRevokedGoogleScopes,
+  ]);
+
+  // Explicit incremental opt-in for Google Workspace scopes (Gmail / Drive / Calendar / Contacts / Tasks)
+  const requestGoogleWorkspaceAccess = useCallback(async () => {
+    if (radioSilence.active) {
+      pushToast({
+        title: 'Silence Radio actif · autorisation Workspace bloquée',
+        severity: 'warning',
+      });
+      return false;
+    }
+    if (!isFirebaseConfigured) {
+      pushToast({
+        title: 'Firebase non configuré · mode local actif',
+        severity: 'info',
+      });
+      return false;
+    }
+    if (getGoogleAccessToken()) return true;
+    try {
+      const res = await requestGoogleWorkspaceAccessPopup();
+      if (!res) return false;
+      const { user: signedUser, accessToken } = res;
+      const expectedUid = getExpectedOwnerUid();
+      if (!signedUser.emailVerified || (expectedUid && signedUser.uid !== expectedUid)) {
+        clearGoogleAccessToken();
+        if (auth) await signOut(auth).catch(() => {});
+        setAuthError('Compte Google non autorisé pour cette enclave privée.');
+        return false;
+      }
+      const cleanEmail = sanitizePlainText(signedUser.email || '', 160).toLowerCase();
+      setRevokedGoogleScopes([]);
+      await refreshServerCapabilities();
+      if (accessToken) {
+        await runGoogleWorkspaceAudit(accessToken, cleanEmail || profile.email);
+        return true;
+      }
+      return false;
+    } catch (err) {
+      const code =
+        err && typeof err === 'object' && 'code' in err
+          ? String((err as { code?: unknown }).code || '')
+          : '';
+      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        pushToast({ title: 'Autorisation Workspace annulée.', severity: 'info' });
       } else {
         pushToast({
           title: code
-            ? `Erreur de connexion Google (${code}).`
-            : 'Impossible d’ouvrir la connexion Google.',
+            ? `Erreur d'accès Google Workspace (${code}).`
+            : 'Impossible d’autoriser Google Workspace.',
           severity: 'warning',
         });
       }
+      return false;
     }
   }, [
     profile.email,
@@ -1278,13 +1386,6 @@ export function AuthWorkspaceProvider({ children }: { children: React.ReactNode 
     runGoogleWorkspaceAudit,
     setRevokedGoogleScopes,
   ]);
-
-  // Unified Workspace refresh/reconnect delegates cleanly to the single Google flow
-  const requestGoogleWorkspaceAccess = useCallback(async () => {
-    if (getGoogleAccessToken()) return true;
-    await signInWithGoogle();
-    return Boolean(getGoogleAccessToken());
-  }, [signInWithGoogle]);
 
   const syncGoogleWorkspaceServices = useCallback(async () => {
     if (radioSilence.active) {
@@ -1318,6 +1419,7 @@ export function AuthWorkspaceProvider({ children }: { children: React.ReactNode 
     if (isFirebaseConfigured && auth) {
       await signOut(auth);
     }
+    setAuthError(null);
     const local = loadLocalWorkspace();
     setProfile({ ...local.profile, theme });
     setBrokers(local.brokers);
@@ -3052,6 +3154,8 @@ export function AuthWorkspaceProvider({ children }: { children: React.ReactNode 
     () => ({
       user,
       authReady,
+      isSigningIn,
+      authError,
       syncingCloud,
       isCloudConnected,
       profile,
@@ -3130,6 +3234,8 @@ export function AuthWorkspaceProvider({ children }: { children: React.ReactNode 
     [
       user,
       authReady,
+      isSigningIn,
+      authError,
       syncingCloud,
       isCloudConnected,
       profile,

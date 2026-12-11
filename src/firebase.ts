@@ -1,10 +1,14 @@
 import { initializeApp, type FirebaseApp } from 'firebase/app';
 import { initializeAppCheck, ReCaptchaV3Provider, type AppCheck } from 'firebase/app-check';
 import {
+  browserLocalPersistence,
   getAuth,
+  getRedirectResult,
   GoogleAuthProvider,
   onAuthStateChanged,
+  setPersistence,
   signInWithPopup,
+  signInWithRedirect,
   type Auth,
   type User,
 } from 'firebase/auth';
@@ -116,6 +120,17 @@ if (resolvedConfig) {
     }
     firestoreDb = getFirestore(firebaseApp, firestoreDatabaseId || 'vigilys');
     firebaseAuth = getAuth(firebaseApp);
+    void setPersistence(firebaseAuth, browserLocalPersistence).catch(() => {});
+    void getRedirectResult(firebaseAuth)
+      .then((result) => {
+        if (result) {
+          const cred = GoogleAuthProvider.credentialFromResult(result);
+          if (cred?.accessToken) {
+            cachedGoogleAccessToken = cred.accessToken;
+          }
+        }
+      })
+      .catch(() => {});
   } catch (err) {
     console.warn('Firebase non initialisé (mode local actif) :', err);
     firebaseApp = null;
@@ -222,7 +237,7 @@ export async function signInWithGoogleAllInOne(): Promise<{
 /**
  * Default Google sign-in: basic identity (profile + email) with zero Workspace scopes.
  */
-export async function signInWithGoogleBasic(): Promise<{ user: User }> {
+export async function signInWithGoogleBasic(): Promise<{ user: User } | null> {
   if (!auth) {
     throw new Error('Firebase Auth non configuré (mode local actif).');
   }
@@ -230,6 +245,19 @@ export async function signInWithGoogleBasic(): Promise<{ user: User }> {
   try {
     const result = await signInWithPopup(auth, googleBasicProvider);
     return { user: result.user };
+  } catch (err) {
+    const code =
+      err && typeof err === 'object' && 'code' in err
+        ? String((err as { code?: unknown }).code || '')
+        : '';
+    if (
+      code === 'auth/popup-blocked' ||
+      code === 'auth/operation-not-supported-in-this-environment'
+    ) {
+      await signInWithRedirect(auth, googleBasicProvider);
+      return null;
+    }
+    throw err;
   } finally {
     isSigningIn = false;
   }
@@ -242,7 +270,7 @@ export async function signInWithGoogleBasic(): Promise<{ user: User }> {
 export async function requestGoogleWorkspaceAccess(): Promise<{
   user: User;
   accessToken: string | null;
-}> {
+} | null> {
   if (!auth) {
     throw new Error('Firebase Auth non configuré (mode local actif).');
   }
@@ -257,6 +285,19 @@ export async function requestGoogleWorkspaceAccess(): Promise<{
     const credential = GoogleAuthProvider.credentialFromResult(result);
     cachedGoogleAccessToken = credential?.accessToken ?? null;
     return { user: result.user, accessToken: cachedGoogleAccessToken };
+  } catch (err) {
+    const code =
+      err && typeof err === 'object' && 'code' in err
+        ? String((err as { code?: unknown }).code || '')
+        : '';
+    if (
+      code === 'auth/popup-blocked' ||
+      code === 'auth/operation-not-supported-in-this-environment'
+    ) {
+      await signInWithRedirect(auth, googleWorkspaceProvider);
+      return null;
+    }
+    throw err;
   } finally {
     isSigningIn = false;
   }
